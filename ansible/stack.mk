@@ -1,5 +1,5 @@
 # managed by template-core: the ansible stack's targets. The root Makefile includes every */stack.mk;
-# this one feeds the aggregates (`make setup`, `check`, `test`, `upgrade`). `make lint` stays the
+# this one feeds the composites (`make setup`, `check`, `test`, `upgrade`). `make lint` stays the
 # offline hooks: ansible-lint needs the collection's dependencies from Galaxy, so it is in the gate.
 # Stack-internal targets are `ansible-*`; `ansible-check` is CI's ansible job.
 # The collection is the directory with galaxy.yml: ansible/. A collection that still keeps
