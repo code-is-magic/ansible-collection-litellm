@@ -1,0 +1,23 @@
+# Seeded by template-core: yours. `version` is what a release reads: change it (and add the
+# CHANGELOG.md section) to release; a push to main with an unreleased version publishes it.
+namespace: richard_lynch
+name: litellm
+version: 0.1.0
+readme: README.md
+authors:
+  - "code-is-magic"
+description: "LiteLLM gateway roles for Ansible estates"
+license:
+  - GPL-3.0-or-later
+tags:
+  - infrastructure
+dependencies: {}
+repository: https://github.com/code-is-magic/ansible-collection-litellm
+build_ignore:
+  - .gitignore
+  - collection.py
+  - dist
+  - stack.mk
+  - PURPOSE.md
+  - pyproject.toml
+  - uv.lock
