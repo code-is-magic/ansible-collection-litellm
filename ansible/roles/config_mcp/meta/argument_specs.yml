@@ -22,7 +22,7 @@ argument_specs:
         type: str
         required: true
         no_log: true
-        description: The gateway's master key.
+        description: The gateway's master key, or the key of a proxy admin.
       config_mcp_servers:
         type: list
         elements: dict

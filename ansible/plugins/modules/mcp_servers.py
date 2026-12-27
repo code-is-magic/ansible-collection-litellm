@@ -10,7 +10,7 @@ DOCUMENTATION = r"""
 ---
 module: mcp_servers
 short_description: Add MCP servers to a LiteLLM gateway and grant each to named keys
-version_added: "1.0.0"
+version_added: "0.1.0"
 description:
   - Adds each declared MCP server to a LiteLLM gateway, and one access group per server that holds
     that server and the keys it is granted to.
@@ -20,19 +20,27 @@ description:
     key puts the new group's id in that key's own list of groups (C(access_group_ids)). Nothing
     else on the key changes.
   - Before it adds anything it looks at what else would reach a declared server. It reads every
-    team and every key with the permissions each has of its own, and refuses, naming each one, when
-    a team or a key the declaration does not grant the server would reach it. That is a permission
-    that names the server (also one left over from an earlier server of that name), the value for
-    every server, or the server's access group in the own list of a team or of another key.
+    organisation, every team and every key with the permissions each has of its own, and refuses,
+    naming each one, when an organisation, a team or a key the declaration does not grant the
+    server would reach it. That is a permission that names the server (also one left over from an
+    earlier server of that name), a value that stands for every server, or the server's access
+    group in the own list of a team or of another key.
+  - What the gateway gives is read as what it has to be. A field the look goes by that is missing
+    or of another kind is a refusal that names the record and the field, never "no permission".
   - That look and the additions are not one step. What is granted between them is not seen before
     the additions, so the same look is made again after them, and the run fails on what it finds.
-  - Some of what reaches a server is not looked at. Every report says what, in a line that begins
-    C(not looked at). A report never says that nobody else reaches a server.
+  - Some of what reaches a server is not looked at. Every report ends with a line that begins
+    C(not looked at) and says what, also the report of a run that failed before it had read
+    anything. A report never says that nobody else reaches a server. The role's README lists every
+    way to a server and says for each whether it is read.
+  - O(master_key) must be the master key or the key of a proxy admin. To a lesser key the gateway
+    lists only what that key may see, and no look is whole then.
   - After an apply it proves each grant. Every key a server is granted to must list the server's
     tools, and every control key must be refused them for lack of access.
-  - What it returns holds names and statuses only. It never holds a key, a client secret, the id
-    of a key it was given or an answer of the gateway. A key of someone else's that has no name is
-    called by the id the gateway lists it under.
+  - What it returns holds names and statuses only. It never holds a key, a client secret, an
+    answer of the gateway, or the id of any key, given or found. The gateway makes a key's id from
+    the key's value. A key of someone else's that has no name is called by its place among the
+    keys without a name.
 author:
   - code-is-magic (@code-is-magic)
 attributes:
@@ -261,6 +269,7 @@ failure:
   type: str
 """
 
+import re
 import traceback
 
 from ansible.module_utils.basic import AnsibleModule
@@ -274,6 +283,19 @@ from ansible_collections.richard_lynch.litellm.plugins.module_utils.gateway impo
 )
 
 HIDDEN = "[hidden]"
+# What an id of a key looks like: the gateway makes it from the key's value (its SHA-256). Nothing
+# of that shape leaves the module, whoever's it is and wherever the gateway put it.
+ID_OF_A_KEY = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])")
+# An id shorter than this is not looked for in what the module says: it would be found in words.
+SHORTEST_ID = 16
+NOT_ASKED = "nothing was asked of the gateway: nobody's reach was looked at"
+NOT_FINISHED = (
+    "LOOK NOT FINISHED (%s): the gateway was not read to the end, so this report does not say who"
+    " else reaches a declared server now"
+)
+FIRST = "before anything was added"
+BETWEEN = "after an addition"
+LAST = "after the additions"
 LOOKED = "Only looked (check mode): no request that writes was sent, and no grant was proved."
 
 
@@ -358,8 +380,12 @@ class Run:
         self.asked = False
         # What a run says of an addition the gateway did not confirm.
         self.notes = []
-        # Every team and key the gateway has, as last read.
+        # Every organisation, team and key the gateway has, as last read.
         self.others = None
+        # Which look was begun last, and whether it was read to its end.
+        self.looking, self.whole = None, False
+        # The id of every key the gateway listed: none of them is ever said.
+        self.found = set()
         self.result = {
             "changed": False,
             "report": [],
@@ -379,16 +405,24 @@ class Run:
             *self.values.values(),
             *self.secrets.values(),
             *self.tokens.values(),
+            *self.found,
         ]
         for value in sorted((each for each in hidden if each), key=len, reverse=True):
             text = text.replace(value, HIDDEN)
-        return text
+        return ID_OF_A_KEY.sub(HIDDEN, text)
 
     def finished(self):
-        """The result as it leaves the module."""
+        """The result as it leaves the module. Its report ends with how far the last look got,
+        when it did not get to its end, and with what no look looks at: whatever became of the
+        run, and whether or not it got as far as a plan."""
         result = dict(self.result)
-        if self.asked:
-            result["report"] = self.cautions + result["report"]
+        report = list(result["report"])
+        if not self.asked:
+            report.append(NOT_ASKED)
+        elif not self.whole:
+            report.append(NOT_FINISHED % self.looking)
+        report.append(mcp_plan.NOT_LOOKED_AT)
+        result["report"] = (self.cautions if self.asked else []) + report
         for field in ("report", "refusals", "added", "unconfirmed", "would_add"):
             result[field] = [self.hide(line) for line in result[field]]
         result["tools"] = {
@@ -423,10 +457,12 @@ class Run:
                 "What was declared cannot be registered, and nothing was asked of the gateway."
             )
 
-    def look(self, again=True):
-        """The plan from what the gateway has now. Its teams and its keys are read again unless
-        ``again`` is false: between two additions the run goes by the lists it read a moment ago."""
+    def look(self, when, again=True):
+        """The plan from what the gateway has now. Its organisations, its teams and its keys are
+        read again unless ``again`` is false: between two additions the run goes by the lists it
+        read a moment ago. ``when`` is what a report calls this look if it does not get to its end."""
         self.asked = True
+        self.looking, self.whole = when, False
         named = sorted(
             {
                 key
@@ -439,18 +475,27 @@ class Run:
             others = {
                 "teams": self.gateway.teams(),
                 "keys": self.gateway.keys(),
+                "organisations": self.gateway.organisations(),
                 "toolsets": None,
+            }
+            self.found |= {
+                row["token"]
+                for row in others["keys"]
+                if isinstance(row.get("token"), str)
+                and len(row["token"]) >= SHORTEST_ID
             }
             if mcp_plan.names_toolsets(others):
                 others["toolsets"] = self.gateway.toolsets()
             self.others = others
-        return mcp_plan.plan(
+        plan = mcp_plan.plan(
             self.servers,
             self.gateway.servers(),
             self.gateway.groups(),
             keys,
             self.others,
         )
+        self.whole = True
+        return plan
 
     def body(self, server):
         """The server as it is sent: its settings, and its client's id and secret."""
@@ -483,9 +528,9 @@ class Run:
         self.result["changed"] = True
         if failed is None:
             self.result["added"].append(what)
-            return self.look(again=False)
+            return self.look(BETWEEN, again=False)
         try:
-            now = self.look(again=False)
+            now = self.look(BETWEEN, again=False)
         except GatewayError as error:
             now, failed = None, "%s; then %s" % (failed, error)
         if now is None or not found(now):
@@ -580,7 +625,7 @@ class Run:
 
     def run(self):
         self.check_declaration()
-        plan = self.look()
+        plan = self.look(FIRST)
         self.result["report"] = list(plan["report"])
         self.result["refusals"] = list(plan["refusals"])
         if plan["refusals"]:
@@ -602,7 +647,7 @@ class Run:
             return
         if missing:
             self.add(plan)
-            plan = self.look()
+            plan = self.look(LAST)
             self.result["report"] = self.said_of_additions() + plan["report"]
             self.result["refusals"] = list(plan["refusals"])
         if plan["refusals"] or not all(each["registered"] for each in plan["servers"]):

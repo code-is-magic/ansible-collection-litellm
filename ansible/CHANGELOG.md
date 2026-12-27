@@ -17,12 +17,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     when the group has other members, when `allow_all_keys` is true for the server, when a named key
     does not exist, and in the other cases its README lists. A setting the gateway does not give
     back is never taken as unchanged when it decides where a server points or who may reach it.
-  - Before it adds anything it reads every team and every key, and refuses, by name, when one
-    that was not declared would reach a declared server: by its own permissions (also an entry
-    left over from an earlier server of the name), by the value for every server, or by having
-    the server's access group in its own list. It looks again after its additions. Every report
-    says what is not looked at: an admin's keys and the master key, whoever submitted a server
-    that was there before, users who sign in without a key, and anything granted after the look.
+  - Before it adds anything it reads every organisation, every team and every key, and refuses,
+    by name, when one that was not declared would reach a declared server: by its own permissions
+    (also an entry left over from an earlier server of the name), by a value that stands for
+    every server, or by having the server's access group in its own list. It looks again after
+    its additions.
+  - Its README lists every way by which LiteLLM v1.112.2 lets a caller reach a server, and says
+    of each whether the role reads it. Every report ends with what is not looked at, also the
+    report of a run that failed: users, end users and agents by their own records, the session
+    keys of the admin UI, admins, the submitter of a server, and anything granted after the look.
+  - What the gateway gives is read as what it has to be. A field of another kind, permissions
+    that are named and not shown, a toolset that is named and not listed, and a list that changes
+    while it is read are refusals, never "no permission".
+  - A server that is there with an `issuer` set is refused: the gateway then gets its token
+    where the issuer says, and not at the token address that is compared.
   - The one change to an existing record: a key that is granted a server gets the new group's id in
     its own list of groups.
   - `--check` sends no request that writes and reports what an apply would add.
@@ -33,7 +41,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     for once more: found, it counts; not found, the run fails and says that it may have been added.
   - A report begins with a caution when the keys cross the network unencrypted, or the gateway's
     certificate is not checked.
-  - The task that is given the keys is `no_log`; what the role reports holds names and statuses only.
+  - The task that is given the keys is `no_log`; what the role reports holds names and statuses
+    only, and never the id of a key, which the gateway makes from the key's value.
 - `mcp_servers`: the module the role calls.
 
 ### Removed

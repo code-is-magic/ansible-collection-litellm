@@ -12,14 +12,17 @@ Each test's name begins with the point it proves:
 - ``safe_to_run_again``: a second apply reports changed=0.
 - ``keeps_values_out_of_sight``: every task that touches a value is no_log, and no value is printed.
 - ``documents``: the role's README says what a user has to know, and its sample reports are real.
-- ``reached_only_as_declared``: the play stops when a team or another key would reach a declared
-  server, says in every report what it does not look at, and looks again after its additions.
+- ``reached_only_as_declared``: the play stops when an organisation, a team or another key would
+  reach a declared server, ends every report with what it does not look at, and the README lists
+  every way to a server with whether it is read.
 
-Every play of every test passes through ``play`` below, which fails on a value in what was printed.
+Every play of every test passes through ``play`` below, which fails on a value in what was printed
+and on anything that is shaped like the id of a key.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -28,12 +31,15 @@ import sys
 
 import pytest
 import yaml
+from ansible_collections.richard_lynch.litellm.plugins.module_utils import mcp_plan
 from ansible_collections.richard_lynch.litellm.plugins.modules import mcp_servers
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 ROLE = os.path.abspath(os.path.join(_HERE, "..", "..", "..", "roles", "config_mcp"))
 ADDED = [("POST", "/v1/mcp/server"), ("POST", "/v1/access_group")]
 VALUED = ("config_mcp_master_key", "config_mcp_keys", "config_mcp_client_secrets")
+# What an id of a key looks like: the gateway makes it from the key's value.
+HASH_SHAPED = re.compile(r"[0-9A-Fa-f]{64}")
 PLAYBOOK = """\
 - name: Register the declared MCP servers
   hosts: localhost
@@ -113,6 +119,7 @@ def play(tmp_path, kit, variables, *arguments):
     printed = done.stdout + done.stderr
     for value in kit.VALUES:
         assert value not in printed
+    assert not HASH_SHAPED.search(printed), HASH_SHAPED.search(printed).group(0)
     return done.returncode == 0, " ".join(printed.split())
 
 
@@ -339,10 +346,63 @@ def test_keeps_values_out_of_sight_nothing_the_play_prints_holds_a_value_at_any_
             "that it promises nobody else reaches a server in no report",
             "The role cannot promise that, and no report of it says so.",
         ),
-        ("that an admin's keys are not looked at", "Keys of an admin, and the master key."),
         (
-            "that the submitter of a server is not looked at",
-            "Whoever submitted a server that was there before the run.",
+            "that every report ends with what is not looked at, a failed one too",
+            "Every report ends with a line that begins `not looked at` and names each of these."
+            " That goes for a look (`--check`) and for a run that failed, also one that failed"
+            " before it had read anything.",
+        ),
+        (
+            "that an organisation that names the server is refused",
+            "An organisation that names a declared server is always refused.",
+        ),
+        (
+            "that it refuses where the gateway would narrow",
+            "It refuses more than the gateway grants.",
+        ),
+        (
+            "that a field of another kind is not no permission",
+            'none is taken for "no permission"',
+        ),
+        (
+            "that a lesser key's look is not whole",
+            "The master key must be the master key, or a proxy admin's key.",
+        ),
+        (
+            "what stops a read of a list that changes",
+            "when a later page says another number, when a page is not full, when a record comes"
+            " twice or without its id",
+        ),
+        ("what reading by pages cannot prove", "What reading by pages cannot prove."),
+        (
+            "that a swap that keeps the number is not seen",
+            "Nothing a reader of pages can do rules this out.",
+        ),
+        (
+            "what a look that did not end says",
+            "The report then holds a line that begins `LOOK NOT FINISHED`",
+        ),
+        (
+            "which token address counts",
+            "The token address that counts is the one the gateway really asks for a token.",
+        ),
+        (
+            "that a server with an issuer is refused",
+            "a server that is there with an `issuer` is refused",
+        ),
+        (
+            "that no id of a key is printed",
+            "No id of a key is printed, of a key you gave or of any other.",
+        ),
+        (
+            "what a key without a name is called",
+            "A key without an alias is called by its place among the keys without one",
+        ),
+        ("how to find a key without a name", "count the ones that have no `key_alias`"),
+        (
+            "what a look costs after each addition",
+            "After each addition it also asks again for the named keys, the servers and the access"
+            " groups.",
         ),
         (
             "that the look and the additions are not one step",
@@ -410,9 +470,79 @@ def test_reached_only_as_declared_a_team_that_would_reach_the_server_stops_the_p
 def test_reached_only_as_declared_every_play_prints_what_was_not_looked_at(
     stand_in, kit, tmp_path
 ):
-    said = "not looked at: the keys of an admin and the master key, which reach every server"
+    said = mcp_plan.NOT_LOOKED_AT.split(";")
+    assert said[0].startswith("not looked at: a user's own record")
     went_well, printed = play(tmp_path, kit, given(kit, stand_in.url), "--check")
-    assert went_well and said in printed
+    assert went_well
+    for part in said:
+        assert part in printed
     went_well, printed = play(tmp_path, kit, given(kit, stand_in.url))
-    assert went_well and said in printed
-    assert "looked at: 0 teams and 3 keys" in printed
+    assert went_well
+    for part in said:
+        assert part in printed
+    assert "looked at: 0 organisations, 0 teams and 3 keys" in printed
+
+
+@pytest.mark.parametrize("mode", ["a look", "an apply"])
+def test_reached_only_as_declared_a_play_whose_look_failed_prints_that_and_what_is_not_looked_at(
+    stand_in, kit, tmp_path, mode
+):
+    state = stand_in.state
+    state.fails[("GET", "/key/list")] = [500]
+    arguments = ["--check"] if mode == "a look" else []
+    went_well, printed = play(tmp_path, kit, given(kit, stand_in.url), *arguments)
+    assert not went_well
+    assert "GET /key/list: HTTP 500." in printed
+    assert (
+        "LOOK NOT FINISHED (before anything was added): the gateway was not read to the end, so"
+        " this report does not say who else reaches a declared server now" in printed
+    )
+    for part in mcp_plan.NOT_LOOKED_AT.split(";"):
+        assert part in printed
+    assert state.writes() == []
+
+
+def test_reached_only_as_declared_an_organisation_that_would_reach_the_server_stops_the_play(
+    stand_in, kit, tmp_path
+):
+    state = stand_in.state
+    state.permit(state.organisation("acme"), mcp_servers=["example_tools"])
+    went_well, printed = play(tmp_path, kit, given(kit, stand_in.url))
+    assert not went_well
+    assert (
+        "the organisation acme is permitted the server example_tools by its own permissions"
+        " (mcp_servers)" in printed
+    )
+    assert "Refused, and nothing was added" in printed
+    assert state.writes() == []
+
+
+def test_keeps_values_out_of_sight_no_id_of_a_key_is_printed_at_any_verbosity(
+    stand_in, kit, tmp_path
+):
+    # A key of someone else's without a name reaches the server, and the gateway gives the id of
+    # that key back as the name of a team. ``play`` fails on anything shaped like the id of a key.
+    state = stand_in.state
+    value = "sk-made-up-key-of-a-stranger-000"
+    its_id = hashlib.sha256(value.encode()).hexdigest()
+    state.permit(state.key(None, value), mcp_servers=["example_tools"])
+    state.permit(state.team(its_id), mcp_servers=["example_tools"])
+    for arguments in (["-vvv"], ["-vvv", "--check", "--diff"]):
+        went_well, printed = play(tmp_path, kit, given(kit, stand_in.url), *arguments)
+        assert not went_well
+        assert its_id not in printed
+        assert (
+            "a key without a name (no. 1 of the 1 keys without a name, in the order the gateway"
+            " lists its keys) is permitted the server example_tools" in printed
+        )
+        assert "the team [hidden] is permitted the server example_tools" in printed
+    assert state.writes() == []
+
+
+def test_documents_every_way_to_a_server_with_whether_the_role_reads_it():
+    text = " ".join(readme().split())
+    rows = re.findall(r"\| ([^|]+) \| (read|not looked at) \| [^|]+ \|", text)
+    assert rows == [(words, how) for _way, how, words in mcp_plan.LAYERS]
+    # The line every report ends with is in the README as a report prints it.
+    assert mcp_plan.NOT_LOOKED_AT in readme()
+    assert readme().count(mcp_plan.NOT_LOOKED_AT) == 2

@@ -12,9 +12,9 @@ proves that the grant works. It is built for a gateway that other tooling also m
 - **Additive only.** An apply can add a server and add an access group. It never changes or deletes
   a server, a group or a key. When something is there and is not what the role would have added, it
   [refuses and says why](#when-it-refuses).
-- **Looks at who else would reach a server.** Before it adds anything it reads every team and
-  every key, and refuses when one that was not declared would reach a declared server. It says in
-  every report [what it does not look at](#who-else-reaches-a-server).
+- **Looks at who else would reach a server.** Before it adds anything it reads every
+  organisation, every team and every key, and refuses when one that was not declared would reach
+  a declared server. Every report ends with [what it does not look at](#every-way-to-a-server).
 - **Proves the grant.** After an apply, each key that is granted a server must list that server's
   tools, and each control key must be refused them for lack of access.
 - **Safe to run again.** A second apply reports no change. If an apply stopped halfway, the next
@@ -26,38 +26,124 @@ The aim is that a server registered by this role is reached only by the keys its
 names. **The role cannot promise that, and no report of it says so.** This is what it does, and
 where it stops.
 
-Before the first request that writes, it reads every team and every key of the gateway, each with
-the permissions it has of its own. It reads with `GET` only and follows every page. It refuses,
+### Every way to a server
+
+LiteLLM v1.112.2 lets a caller reach an MCP server in the ways below, as read from its source. For
+each of them one of two things holds, and a test fails when a way has neither:
+
+- **read:** the role reads it whole before the first request that writes and again after the
+  last, and refuses when it gives a declared server to anyone the declaration does not name;
+- **not looked at:** the role does not read it. Every report ends with a line that begins
+  `not looked at` and names each of these. That goes for a look (`--check`) and for a run that
+  failed, also one that failed before it had read anything.
+
+| Way to a server | The role | What follows |
+| --- | --- | --- |
+| a key's own permissions (mcp_servers, mcp_tool_permissions, mcp_toolsets) | read | Refused for a key the declaration does not grant the server. Of a key it does grant, the report says so. |
+| the access groups in a key's own list (access_group_ids) | read | Refused when a key that is not granted the server has the server's group. |
+| a team's own permissions, which its keys and its people get | read | Refused. A declaration names keys, not teams. |
+| the access groups in a team's own list | read | Refused, for the same reason. |
+| an organisation's own permissions, which the gateway gives to each of its keys that has none of its own | read | Refused, whoever is in the organisation now. See [below](#what-the-look-reads). |
+| the values that stand for every server (all-proxy-mcpservers, all-team-mcpservers), in the permissions of a key, a team or an organisation | read | Refused wherever one is found. The gateway reads the first, in a team's permissions; the role does not rely on the rest being without effect. |
+| a toolset that a key, a team or an organisation names, when it holds a tool of the server | read | Refused. So is a toolset that is named and is not in the gateway's list, or does not say what it holds. |
+| another access group that holds the server | read | Refused: that group's keys would get the server. |
+| the server's own tags (mcp_access_groups), by which a permission can name it | read | A server is added with none. One that is there with any is refused. |
+| the server's own setting that gives it to every key (allow_all_keys) | read | Refused when it is true, or not given back. |
+| the server's own settings that hand it to teams or let a caller through on a credential of the caller's own (teams, oauth_passthrough, delegate_auth_to_upstream, is_byok) | read | Refused when one of them is set. |
+| a user's own record, which gives servers to a user who comes without a key (to that user's keys it only narrows) | not looked at | A declaration names keys. A user who signs in without one (single sign-on, a token of an identity provider) is outside it, and reading every user costs a request for each. The teams and organisations of such a user are read. |
+| the session keys the gateway makes for a user who is signed in to its admin UI, which its list of keys leaves out | not looked at | The gateway's list of keys does not hold them. Such a key acts for its user. |
+| the record of an end user a request names, which only narrows | not looked at | It can take a server away from a request and cannot give one. |
+| an agent's record and its access groups, which narrow what a key that is bound to the agent reaches, and an agent the gateway manages itself | not looked at | They narrow. How the gateway decides for an agent it manages itself is not in the source this role was written from. |
+| the master key and whoever has an admin role, whom the gateway lets reach every server unless their key is of a team or is narrowed by permissions of its own | not looked at | The gateway's list of keys does not say which keys are an admin's. |
+| a server that a user submitted for review, which that user may reach and the list of servers may not show (no server this collection adds has a submitter) | not looked at | The gateway's list of servers does not say who submitted one. |
+| whether a server is open to callers from outside the gateway's own network (available_on_public_internet) and whether it is shown on the gateway's public page, neither of which gives anyone a tool | not looked at | Neither is a grant. The role does not send or compare the first, so a server it adds has the gateway's default: open. |
+| anything that is granted after the last look | not looked at | The look and the additions are not one step. See [below](#after-the-look). |
+
+### What the look reads
+
+Before the first request that writes, the role reads every organisation, every team and every key
+of the gateway, each with the permissions it has of its own. It reads with `GET` only. It refuses,
 and adds nothing, when it finds:
 
-- A team or a key whose own permissions name the server, by its id, its name or its alias: in
-  `mcp_servers`, in `mcp_tool_permissions` or through a toolset. An entry left over from an
-  earlier server of the same name counts. It starts to work the moment a server of that name is
-  back.
-- A team that is permitted every server (`all-proxy-mcpservers`), or a key that holds that value.
-- A team, or a key the declaration does not grant the server, that has the server's access group
-  in its own list of groups.
+- An organisation, a team or a key whose own permissions name the server, by its id, its name or
+  its alias: in `mcp_servers`, in `mcp_tool_permissions` or through a toolset. A key the
+  declaration grants the server is the one exception, and the report says it of that key. An entry
+  left over from an earlier server of the same name counts. It starts to work the moment a server
+  of that name is back.
+- A value that stands for every server, in the permissions of any of them.
+- An organisation, a team, or a key the declaration does not grant the server, that has the
+  server's access group in its own list of groups.
 - Another access group that holds the server.
 
-A refusal names each one. A key is named by its alias, or by the id the gateway lists it under
-when it has no alias. Never by its value.
+A refusal names each one. A key is named by its alias. **A key without an alias is called by its
+place among the keys without one**, such as `no. 2 of the 5 keys without a name, in the order the
+gateway lists its keys`. It is never called by its id, because the gateway makes a key's id from
+the key's value. To find such a key, list the gateway's keys in its admin UI or with
+`GET /key/list?return_full_object=true`, and count the ones that have no `key_alias`; the refusal
+says which setting or which group to look for on it. Give the key an alias, and the next run names
+it.
 
-**What it does not look at.** Every report says so, in a line that begins `not looked at`:
+**It refuses more than the gateway grants.** The gateway narrows what one record permits by what
+another does. A key that names servers, in a team that names servers, gets what the two share. An
+organisation's list caps both. The role does not work that out: a record that names a declared
+server is refused, though another record may narrow it away. Names are compared without regard to
+case, where the gateway compares them exactly. Both err towards a refusal.
 
-- **Keys of an admin, and the master key.** They reach every server. The gateway's list of keys
-  does not say which keys are an admin's.
-- **Whoever submitted a server that was there before the run.** LiteLLM lets the one who submitted
-  a server reach it.
-- **Users who sign in without a key of their own** (single sign-on, a token of an identity
-  provider), and what their own record permits them. Their teams are looked at.
-- **Anything that is granted after the look.** The look and the additions are not one step, and
-  the gateway offers no way to make them one. So the role looks again after its additions, and
-  fails the run when it finds something then that it did not find before. By then the server and
-  its group are added; the failure names what reaches the server, for you to take away.
+**An organisation that names a declared server is always refused.** The gateway gives an
+organisation's servers to each of its keys that has no servers of its own, of its team's or
+through a group. Which keys those are changes as keys are made, so the role does not count them.
+A gateway that lists servers on its organisations cannot use this role for those servers.
 
-The look costs one request for each 100 keys and each 100 teams, and one more for each team that
-has permissions of its own. An apply that adds something looks twice. If a list changes while it
-is read, the role stops and says that the list is not whole; run it again.
+**What it reads is read as what it has to be.** A record without its id. Permissions that are
+named and not shown, or that are not a permission record. A list of servers, of toolsets or of
+groups that is not a list of names. A toolset that is named and not listed. Each is a refusal that
+names the record and the field, and none is taken for "no permission". What the gateway leaves
+unset (`null`) is nothing set.
+
+**The master key must be the master key, or a proxy admin's key.** To a lesser key the gateway
+lists only the keys, teams and organisations that key may see, and it does not say so. The role
+refuses when a key it was given is missing from the gateway's list of keys. Beyond that it cannot
+tell, and a look made with a lesser key is not whole.
+
+### Lists that change while they are read
+
+The gateway gives its keys and its teams in pages of 100, each cut from the list as it is at that
+moment. The role takes what the first page says of the number of records and of pages as what
+every later page must say. It stops, having written nothing, when a later page says another
+number, when a page is not full, when a record comes twice or without its id, when a number is not
+a whole number, and when the pages do not hold exactly as many records as were counted. Run it
+again.
+
+**What reading by pages cannot prove.** When a record is taken away and another is added between
+two pages, so that the number stays what it was, a record can move from a page not yet read to one
+already read. Every page is then full, no record comes twice, the number is exact, and that one
+record was never seen. Nothing a reader of pages can do rules this out. Two things limit it. The
+look after the additions reads every list again, and fails the run on what it finds. And the role
+is [not for a gateway whose keys are being changed](#not-at-the-same-time-as-another-writer) while
+it runs.
+
+The organisations come in one answer. So do the servers, the access groups and the toolsets.
+
+### After the look
+
+The look and the additions are not one step, and the gateway offers no way to make them one. So
+the role looks again after its additions, and fails the run when it finds something then that it
+did not find before. By then the server and its group are added; the failure names what reaches
+the server, for you to take away.
+
+A look that does not get to its end says so. The report then holds a line that begins
+`LOOK NOT FINISHED` and says which look it was: the one before anything was added, one after an
+addition, or the one after the additions. The failure names the request that failed. Such a report
+does not say who else reaches a server.
+
+### What a look costs
+
+One look sends one request for each key the declaration names; one for each 100 teams and one for
+each 100 keys, and at least one of each; one for the organisations; one for each team and each
+organisation that has permissions of its own; one for the toolsets when anyone names a toolset;
+and one each for the servers and for the access groups. An apply that adds something looks twice
+in full. After each addition it also asks again for the named keys, the servers and the access
+groups.
 
 ## The one thing it changes on an existing record
 
@@ -126,7 +212,7 @@ None of the first five has a default: the caller gives each.
 | Variable | Type | What it is |
 | --- | --- | --- |
 | `config_mcp_api_url` | string | The address of the gateway's admin API, such as `http://127.0.0.1:4000`. No redirect is followed and no proxy is used. |
-| `config_mcp_master_key` | string, hidden | The gateway's master key. |
+| `config_mcp_master_key` | string, hidden | The gateway's master key, or a proxy admin's key. To a lesser key the gateway [lists only a part](#what-the-look-reads). |
 | `config_mcp_servers` | list | The servers; see below. |
 | `config_mcp_keys` | mapping, hidden | The value of every key the servers name, by its name. |
 | `config_mcp_client_secrets` | mapping, hidden | The value of every client secret the servers name, by its name. `{}` when no server has a credential. |
@@ -167,9 +253,9 @@ and statuses only. A look at a gateway that lacks the server:
 server example_tools: not there; an apply adds it
 access group mcp-example_tools: not there; an apply adds it, with the server example_tools and the keys agent-one
 key agent-one: an apply adds the access group mcp-example_tools to this key's own list of groups; nothing else on the key changes
-looked at: 0 teams and 3 keys; none of them reaches a declared server but as declared
-not looked at: the keys of an admin and the master key, which reach every server; whoever submitted a server that was there before this run, who reaches it too; what a user who signs in without a key of their own is permitted by their own record; anything that is granted after this look
+looked at: 0 organisations, 0 teams and 3 keys; none of them reaches a declared server but as declared
 Only looked (check mode): no request that writes was sent, and no grant was proved.
+not looked at: a user's own record, which gives servers to a user who comes without a key (to that user's keys it only narrows); the session keys the gateway makes for a user who is signed in to its admin UI, which its list of keys leaves out; the record of an end user a request names, which only narrows; an agent's record and its access groups, which narrow what a key that is bound to the agent reaches, and an agent the gateway manages itself; the master key and whoever has an admin role, whom the gateway lets reach every server unless their key is of a team or is narrowed by permissions of its own; a server that a user submitted for review, which that user may reach and the list of servers may not show (no server this collection adds has a submitter); whether a server is open to callers from outside the gateway's own network (available_on_public_internet) and whether it is shown on the gateway's public page, neither of which gives anyone a tool; anything that is granted after the last look
 ```
 
 The apply:
@@ -180,14 +266,15 @@ key agent-one: the access group mcp-example_tools was added to this key's own li
 server example_tools: there as declared
 access group mcp-example_tools: there as declared, with the server example_tools and the keys agent-one
 key agent-one: has the access group mcp-example_tools in its own list of groups
-looked at: 0 teams and 3 keys; none of them reaches a declared server but as declared
-not looked at: the keys of an admin and the master key, which reach every server; whoever submitted a server that was there before this run, who reaches it too; what a user who signs in without a key of their own is permitted by their own record; anything that is granted after this look
+looked at: 0 organisations, 0 teams and 3 keys; none of them reaches a declared server but as declared
 key agent-one lists 2 tools of example_tools: example_tools-get_thing, example_tools-list_things
 control key agent-two is refused example_tools for lack of access (HTTP 200, MCP error -32600)
+not looked at: a user's own record, which gives servers to a user who comes without a key (to that user's keys it only narrows); the session keys the gateway makes for a user who is signed in to its admin UI, which its list of keys leaves out; the record of an end user a request names, which only narrows; an agent's record and its access groups, which narrow what a key that is bound to the agent reaches, and an agent the gateway manages itself; the master key and whoever has an admin role, whom the gateway lets reach every server unless their key is of a team or is narrowed by permissions of its own; a server that a user submitted for review, which that user may reach and the list of servers may not show (no server this collection adds has a submitter); whether a server is open to callers from outside the gateway's own network (available_on_public_internet) and whether it is shown on the gateway's public page, neither of which gives anyone a tool; anything that is granted after the last look
 ```
 
 A second apply prints the last seven lines and reports no change. A line that begins `REFUSED:` or
-`WRONG:` comes with a failed play.
+`WRONG:` comes with a failed play. The last line is the same in every report: what no run looks
+at.
 
 ### When the gateway does not say what became of an addition
 
@@ -214,10 +301,13 @@ for one server means that nothing is added for any server.
 | `allow_all_keys` is true for the server, or the gateway does not say | Every key would get it, whatever was declared. |
 | the access group exists with other members or other contents | It would have to change it. This is also what happens [after a key is rotated](#after-a-key-is-rotated). |
 | another access group holds the server | That group's keys would get it too. A name that differs by case alone counts as the same name. |
-| a team, or a key that is not granted the server, would reach it by its own permissions | See [who else reaches a server](#who-else-reaches-a-server). The report names the team or the key, and the setting. |
-| a team, or a key that is not granted the server, has the server's access group in its own list | The key's own list is what the gateway reads, whatever the group's list of keys says. |
-| the gateway does not show the permissions or the own list of groups of a team or a key | It cannot be seen not to reach the server. Silence is not taken as "nothing". |
+| an organisation, a team, or a key that is not granted the server, would reach it by its own permissions | See [who else reaches a server](#who-else-reaches-a-server). The report names the organisation, the team or the key, and the setting. |
+| an organisation, a team, or a key that is not granted the server, has the server's access group in its own list | The key's own list is what the gateway reads, whatever the group's list of keys says. |
+| the gateway does not show the permissions or the own list of groups of an organisation, a team or a key | It cannot be seen not to reach the server. Silence is not taken as "nothing". |
+| a record, its permissions, a list of names in them or a toolset is not of the kind it has to be | It cannot be read, and is not taken for "no permission". The report names the record and the field. |
+| a key the gateway has is not in the gateway's list of keys | The list is not whole, as it is not when the role is given a key that is not an admin's. |
 | the server is there with a setting this collection never sets | It is not the server that was declared: `command`, `args`, `env`, `spec_path`, `extra_headers`, `oauth_passthrough`, `delegate_auth_to_upstream`, `is_byok`, `token_exchange_endpoint` or `teams` is set. |
+| the server is there with an `issuer` set | The gateway then gets its token where that issuer says, and not at the token address that is compared. See [below](#the-token-address-that-counts). |
 | the gateway does not give back a setting that decides where the server points or who may reach it | Silence is not taken as "unchanged". For a server: its address, transport, kind of credential and own access groups, `allow_all_keys`, and the token address when a credential is declared. For a group: the servers it holds and the keys and teams it is given to. The report names the setting. |
 | a named key does not exist | LiteLLM adds a group that names a missing key and says nothing; the group would then grant nothing. |
 | a value belongs to a key of another name | The wrong key would be granted the server. |
@@ -232,9 +322,18 @@ client id or secret is not detected**; to change one, remove the server by hand 
 again.
 
 Not compared: the description, `instructions`, the names and descriptions shown for tools,
-`available_on_public_internet`, timeouts and limits. Nor `authorization_url`, `registration_url`
-and `issuer`, which a gateway may fill in by itself from what the server publishes; the report
-says when one of the three is set.
+`available_on_public_internet`, timeouts and limits. Nor `authorization_url` and
+`registration_url`, where a server signs in a person: the gateway does not use them for a client's
+own credentials, which is all this role sets. The report says when one of the two is set.
+
+### The token address that counts
+
+The token address that counts is the one the gateway really asks for a token. The role compares
+the one the gateway was given (`token_url`). The gateway uses that address, **unless the server
+has an `issuer` set.** Then it takes the address from what that issuer publishes, and its list of
+servers goes on showing the address it was given. The role has no way to see the address that is
+used then, so **a server that is there with an `issuer` is refused**, and the report says why. A
+server this role adds has no issuer.
 
 ## The address an agent uses
 
@@ -331,10 +430,14 @@ run the role again, alone.
 - The one task that is given the master key, the keys and the client secrets has `no_log: true`,
   and the role's arguments mark them hidden.
 - What the role prints is made of names and statuses: the name of a server, a group, a key, a
-  team, a setting or a tool, an HTTP status, an MCP error's code. It never repeats what the gateway
-  answered, and it hides any given value that a gateway returned as the name of something.
-- A key of someone else's that has no name is called by the id the gateway lists it under. That id
-  is not the key's value and cannot be used in its place. The ids of the keys you gave are hidden.
+  team, an organisation, a setting or a tool, an HTTP status, an MCP error's code. It never repeats
+  what the gateway answered, and it hides any given value that a gateway returned as the name of
+  something.
+- **No id of a key is printed, of a key you gave or of any other.** The gateway makes a key's id
+  from the key's value, so nothing made from a value leaves the role. A key of someone else's that
+  has no name is called by [its place among the keys without one](#what-the-look-reads). Should
+  the gateway give the id of a key back as the name of something, it is hidden like a value, and
+  so is anything else that is shaped like one.
 - A key's value is never part of an address. The gateway is asked about a key by the key's id.
 - The values reach the gateway's host as the module's arguments, as with any module. Use
   [pipelining](https://docs.ansible.com/ansible/latest/reference_appendices/config.html#ansible-pipelining)
@@ -348,7 +451,8 @@ run the role again, alone.
   Look first (`--check`) when the gateway is another version.
 - The requests it sends, all with the master key but the last:
   - reads: `GET /v1/mcp/server`, `/v1/access_group`, `/key/info`, `/key/list`, `/v2/team/list`,
-    `/team/info`, and `/v1/mcp/toolset` when a team or a key names a toolset;
+    `/team/info`, `/organization/list`, `/organization/info`, and `/v1/mcp/toolset` when an
+    organisation, a team or a key names a toolset;
   - additions: `POST /v1/mcp/server` and `POST /v1/access_group`;
   - the proof: `POST /mcp/<server name>` (`tools/list`), with each named key's own value.
 

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A stand-in for a LiteLLM gateway's admin API and its MCP endpoint, in a thread.
 
-It keeps servers, access groups, keys and teams as LiteLLM v1.112.2 does where this collection
-depends on it:
+It keeps servers, access groups, keys, teams and organisations as LiteLLM v1.112.2 does where
+this collection depends on it:
 
 - A new access group's id is put in the own list of each key it names (a key that does not exist
   is skipped without a word).
@@ -11,19 +11,29 @@ depends on it:
   its team's, and the permissions the key and its team have of their own (``mcp_servers``, the
   keys of ``mcp_tool_permissions``, toolsets, and in a team's the value for every server). The
   list of keys an access group keeps is the record of a grant, not what is read.
-- A permission names a server by its id, its name or its alias, and one that names no server stays
+- A key that names servers and whose team names servers gets what the two share; one of the two
+  alone gives what it names. The access groups in the key's own list come on top of that.
+- An organisation's servers go to each of its keys that reaches nothing by its own record, its
+  team's or a group, and names no toolset. Any other key of the organisation keeps only what the
+  organisation names too. An organisation that names no server changes nothing.
+- A permission names a server by its id, its name or its alias, exactly and with regard to case.
+  An entry that is the id of a server is that server and no other. One that names no server stays
   where it is and starts to work when a server of that name is added.
 - A key that is regenerated keeps its record and gets a new id, and every access group that had
   the old id has the new one in its place. A key that is deleted is taken out of the access groups
   in its own list.
-- Keys and teams are listed in pages with the number of records and of pages. The list of teams
-  names each team's permissions without showing them; ``/team/info`` shows them.
+- Keys and teams are listed in pages of the size that is asked for, each with the number of
+  records and of pages as they are at that moment: a list that changes between two pages is not
+  made whole again. Organisations are listed in one answer. The lists of teams and of
+  organisations name each one's permissions without showing them; ``/team/info`` and
+  ``/organization/info`` show them.
+- A permission record has every one of its fields, set or not.
 - A key that may not have a server is told so with an MCP error in an HTTP 200, in the same words
   whether it is not granted the server or the server is not there.
 
-Where it is simpler than the real one: a key that has permissions of its own and a team that has
-some get both (the real one gives what the two share), and users, organisations, end users and
-agents are not kept at all.
+Where it is simpler than the real one: users, end users and agents are not kept at all (this
+collection does not look at them, and says so in every report), and the settings by which the real
+one narrows what a key gets from its team are not there.
 
 It is also worse than the real one, on purpose: it quotes back the credential it was sent in every
 error, and its list of servers gives the client's secret back. Nothing this collection reports may
@@ -102,6 +112,16 @@ GROUP_SHAPE = {
 ALL_SERVERS = "all-proxy-mcpservers"
 # The most records the real one gives in a page of keys or of teams.
 PAGE = 100
+# What the gateway gives back for every permission record, whatever it was made with.
+PERMISSION_SHAPE = {
+    "mcp_servers": [],
+    "mcp_access_groups": [],
+    "mcp_tool_permissions": None,
+    "mcp_toolsets": None,
+    "vector_stores": [],
+    "agents": [],
+    "blocked_tools": [],
+}
 EVERYONE = dict(
     GROUP_SHAPE,
     access_group_id="id-of-everyone",
@@ -144,6 +164,7 @@ class State:
             token: {
                 "key_alias": name,
                 "team_id": None,
+                "org_id": None,
                 "access_group_ids": ["id-of-everyone"],
                 "object_permission_id": None,
                 "spend": 0.0,
@@ -151,11 +172,17 @@ class State:
             for name, token in TOKENS.items()
         }
         self.teams = {}  # by team_id: team_alias, access_group_ids, object_permission
+        self.organisations = {}  # by organization_id: organization_alias, object_permission
         self.toolsets = []  # toolset_id, toolset_name, tools: [{server_id, tool_name}]
-        self.page = PAGE  # the most records in a page, whatever is asked for
         self.one_page = False  # every page asked for is answered with the first
+        self.meanwhile = {}  # (path, page) -> what happens to this state before that page is given
+        self.lists = None  # the ids of the only keys the list of keys holds: a lesser key's view
+        self.says = {}  # path -> what is put over each paged answer of it, as a broken gateway would
+        self.instead = {}  # path -> what a GET of it is answered with, whatever the gateway has
         self.hides = set()  # what an answer leaves out: "team permissions", "key permissions",
-        # "key permission ids", "key groups in the list", "team groups", "totals"
+        # "key permission ids", "key groups in the list", "team groups", "totals",
+        # "organisation permissions"; and what an answer is about another record:
+        # "team info of another", "organisation info of another"
         self.redirects = {}  # (method, path) -> the address it sends the asker on to
         self.breaks = {}  # (method, path) -> after doing it: "an error" or "no answer", in order
         self.calls = []  # (method, path without its query), in order
@@ -219,12 +246,29 @@ class State:
             self.keys[token]["access_group_ids"].append("id-of-%s" % group)
 
     def permit(self, row, **permission):
-        """Give a key's or a team's record permissions of its own."""
+        """Give the record of a key, a team or an organisation permissions of its own."""
         row["object_permission_id"] = "id-of-a-permission"
         row["object_permission"] = dict(
-            {"object_permission_id": "id-of-a-permission", "mcp_servers": []},
+            copy.deepcopy(PERMISSION_SHAPE),
+            object_permission_id="id-of-a-permission",
             **permission,
         )
+
+    def organisation(self, name, **has):
+        """Add an organisation, and give its record back."""
+        row = dict(
+            {
+                "organization_id": "id-of-%s" % name,
+                "organization_alias": name,
+                "object_permission_id": None,
+                "models": [],
+                "members": [],
+                "teams": [],
+            },
+            **has,
+        )
+        self.organisations[row["organization_id"]] = row
+        return row
 
     def team(self, name, **has):
         """Add a team, and give its record back."""
@@ -232,6 +276,7 @@ class State:
             {
                 "team_id": "id-of-%s" % name,
                 "team_alias": name,
+                "organization_id": None,
                 "access_group_ids": [],
                 "object_permission_id": None,
                 "blocked": False,
@@ -248,6 +293,7 @@ class State:
             {
                 "key_alias": name,
                 "team_id": None,
+                "org_id": None,
                 "access_group_ids": [],
                 "object_permission_id": None,
                 "spend": 0.0,
@@ -278,6 +324,40 @@ class State:
                     each for each in group["assigned_key_ids"] if each != token
                 ]
 
+    def _servers_of(self, entries):
+        """The ids of the servers that a list of names and ids stands for. An entry that is the id
+        of a server is that server alone; any other is every server it is the name or alias of."""
+        ids = set()
+        for entry in entries or []:
+            found = [each for each in self.servers if each.get("server_id") == entry]
+            found = found or [
+                each
+                for each in self.servers
+                if entry in (each.get("server_name"), each.get("alias"))
+            ]
+            ids |= {each["server_id"] for each in found}
+        return ids
+
+    def _permitted(self, row):
+        """The ids of the servers the own permissions of ``row`` name, and whether they name a
+        toolset at all."""
+        permission = row.get("object_permission") or {}
+        ids = self._servers_of(permission.get("mcp_servers"))
+        ids |= self._servers_of(list(permission.get("mcp_tool_permissions") or {}))
+        named = permission.get("mcp_toolsets") or []
+        for toolset in self.toolsets:
+            if toolset["toolset_id"] in named:
+                ids |= self._servers_of(tool["server_id"] for tool in toolset["tools"])
+        return ids, bool(named)
+
+    def _grouped(self, row):
+        """The ids of the servers held by the access groups in the own list of ``row``."""
+        mine, ids = set(row.get("access_group_ids") or []), set()
+        for group in self.groups:
+            if group["access_group_id"] in mine:
+                ids |= self._servers_of(group["access_mcp_server_ids"])
+        return ids
+
     def reaches(self, token, name):
         """Whether the key with the id ``token`` reaches the server called ``name``."""
         there = [
@@ -287,29 +367,35 @@ class State:
         ]
         if not there:
             return False
-        known = {there[0].get(key) for key in ("server_id", "server_name", "alias")}
         key = self.keys[token]
         team = self.teams.get(key.get("team_id")) or {}
-        groups = set(key.get("access_group_ids") or [])
-        groups |= set(team.get("access_group_ids") or [])
-        held = any(
-            group["access_group_id"] in groups
-            and known & set(group["access_mcp_server_ids"])
-            for group in self.groups
-        )
-        for row in (key, team):
-            permission = row.get("object_permission") or {}
-            held = held or bool(known & set(permission.get("mcp_servers") or []))
-            held = held or bool(known & set(permission.get("mcp_tool_permissions") or {}))
-            held = held or any(
-                toolset["toolset_id"] in (permission.get("mcp_toolsets") or [])
-                and known & {tool["server_id"] for tool in toolset["tools"]}
-                for toolset in self.toolsets
-            )
-        everything = ALL_SERVERS in (
+        of_key, key_names_toolsets = self._permitted(key)
+        of_team, team_names_toolsets = self._permitted(team)
+        of_team |= self._grouped(team)
+        if ALL_SERVERS in (
             (team.get("object_permission") or {}).get("mcp_servers") or []
+        ):
+            of_team |= {each["server_id"] for each in self.servers}
+        by_groups = self._grouped(key)
+        narrowed = (
+            bool(of_key or of_team or by_groups)
+            or key_names_toolsets
+            or team_names_toolsets
         )
-        return held or everything or bool(there[0].get("allow_all_keys"))
+        if not of_team:
+            allowed = of_key
+        elif not of_key:
+            allowed = of_team
+        else:
+            allowed = of_key & of_team
+        allowed = allowed | by_groups
+        organisation = self.organisations.get(
+            key.get("org_id") or team.get("organization_id")
+        )
+        of_organisation = self._permitted(organisation or {})[0]
+        if of_organisation:
+            allowed = allowed & of_organisation if narrowed else of_organisation
+        return there[0]["server_id"] in allowed or bool(there[0].get("allow_all_keys"))
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -371,6 +457,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self.said(401, {"error": "not the master key: %s" % bearer})
         call = (self.command, path)
         asked = dict(urllib.parse.parse_qsl(query))
+        if self.command == "GET" and path in state.instead:
+            return self.said(200, state.instead[path])
         if call == ("GET", "/v1/mcp/server"):
             return self.said(200, state.servers)
         if call == ("GET", "/v1/access_group"):
@@ -383,6 +471,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self.teams(asked)
         if call == ("GET", "/team/info"):
             return self.team(asked)
+        if call == ("GET", "/organization/list"):
+            # The list names an organisation's permissions and does not show them.
+            return self.said(
+                200,
+                [
+                    dict(state.organisations[each], object_permission=None)
+                    for each in sorted(state.organisations)
+                ],
+            )
+        if call == ("GET", "/organization/info"):
+            return self.organisation(asked)
         if call == ("GET", "/v1/mcp/toolset"):
             return self.said(200, state.toolsets)
         if call == ("POST", "/v1/mcp/server"):
@@ -392,9 +491,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         return self.said(405, {"error": "the stand-in knows no such call"})
 
     def paged(self, rows, asked, size, field, counted):
-        """One page of ``rows``, with the number of records and of pages, as the gateway pages."""
+        """One page of ``rows``, with the number of records and of pages, as the gateway pages:
+        from where the page begins in the list as it is now."""
         state = self.state
-        most = min(int(asked.get(size) or 10), PAGE, state.page)
+        most = min(int(asked.get(size) or 10), PAGE)
         page = 1 if state.one_page else int(asked.get("page") or 1)
         answer = {
             field: rows[(page - 1) * most : page * most],
@@ -403,12 +503,34 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         }
         if "totals" in state.hides:
             del answer[counted], answer["total_pages"]
+        answer.update(state.says.get(self.path.partition("?")[0]) or {})
         return self.said(200, answer)
+
+    def changed_meanwhile(self, asked):
+        """Let happen what a test said happens before this page of this list is given."""
+        path = self.path.partition("?")[0]
+        happens = self.state.meanwhile.pop((path, int(asked.get("page") or 1)), None)
+        if happens:
+            happens(self.state)
+
+    def organisation(self, asked):
+        found = self.state.organisations.get(asked.get("organization_id"))
+        if found is None:
+            return self.said(404, {"detail": {"error": "Organization not found"}})
+        info = dict(found)
+        if "organisation permissions" in self.state.hides:
+            info["object_permission"] = None
+        if "organisation info of another" in self.state.hides:
+            info["organization_id"] = "id-of-another"
+        return self.said(200, info)
 
     def keys(self, asked):
         state = self.state
+        self.changed_meanwhile(asked)
         rows = []
         for token in sorted(state.keys):
+            if state.lists is not None and token not in state.lists:
+                continue
             row = dict(state.keys[token], token=token)
             if "key permissions" in state.hides:
                 row.pop("object_permission", None)
@@ -424,6 +546,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def teams(self, asked):
         state = self.state
+        self.changed_meanwhile(asked)
         rows = []
         for team_id in sorted(state.teams):
             # The list names a team's permissions and does not show them.
@@ -440,6 +563,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         info = dict(found)
         if "team permissions" in self.state.hides:
             info["object_permission"] = None
+        if "team info of another" in self.state.hides:
+            info["team_id"] = "id-of-another"
         return self.said(
             200,
             {
@@ -593,8 +718,12 @@ def elsewhere():
 
 
 def others(state):
-    """Every team and key of ``state``, as the module reads them from the gateway."""
+    """Every organisation, team and key of ``state``, as the module reads them from the gateway."""
     return {
+        "organisations": [
+            copy.deepcopy(state.organisations[each])
+            for each in sorted(state.organisations)
+        ],
         "teams": [copy.deepcopy(state.teams[each]) for each in sorted(state.teams)],
         "keys": [
             dict(copy.deepcopy(state.keys[token]), token=token)
