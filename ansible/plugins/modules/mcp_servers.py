@@ -230,7 +230,10 @@ report:
   sample:
     - "server example_tools: not there; an apply adds it"
 refusals:
-  description: Every reason nothing was added. Empty when nothing was refused.
+  description:
+    - Every reason the run refused. Empty when nothing was refused.
+    - When the look before the first addition found them, nothing was added. A refusal that is
+      found after an addition takes nothing back, and RV(added) says what is there.
   returned: always
   type: list
   elements: str
@@ -384,7 +387,8 @@ class Run:
         self.asked = False
         # What a run says of an addition the gateway did not confirm.
         self.notes = []
-        # Every organisation, team and key the gateway has, as last read.
+        # The organisations, teams and keys as the gateway's admin API served them when they were
+        # last read: lists read page by page, not a snapshot.
         self.others = None
         # Which look was begun last, and whether it was read to its end.
         self.looking, self.whole = None, False

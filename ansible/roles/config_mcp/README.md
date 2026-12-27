@@ -58,7 +58,7 @@ each of them one of two things holds, and a test fails when a way has neither:
 | an organisation's own permissions, which the gateway gives to each of its keys that has none of its own | read | Refused, whoever is in the organisation now. See [below](#what-the-look-reads). |
 | the values that stand for every server (all-proxy-mcpservers, all-team-mcpservers), in the permissions of a key, a team or an organisation | read | Refused wherever one is found. The gateway reads the first, in a team's permissions; the role does not rely on the rest being without effect. |
 | a toolset that a key, a team or an organisation names, when it holds a tool of the server | read | Refused. So is a toolset that is named and is not in the gateway's list, or does not say what it holds. |
-| another access group that holds the server | read | Refused: that group's keys would get the server. |
+| another access group that holds the server | read | Refused: the group names the server, and the declaration does not name that group. |
 | the server's own tags (mcp_access_groups), by which a permission can name it | read | A server is added with none. One that is there with any is refused. |
 | the server's own setting that gives it to every key (allow_all_keys) | read | Refused when it is true, or not given back. |
 | the server's own settings that hand it to teams or let a caller through on a credential of the caller's own (teams, oauth_passthrough, delegate_auth_to_upstream, is_byok) | read | Refused when one of them is set. |
@@ -133,10 +133,13 @@ tell, and a look made with a lesser key is not whole.
 
 The gateway gives its keys and its teams in pages of 100, each cut from the list as it is at that
 moment. The role takes what the first page says of the number of records and of pages as what
-every later page must say. It stops, having written nothing, when a later page says another
+every later page must say. A look stops when a later page says another
 number, when a page is not full, when a record comes twice or without its id, when a number is not
-a whole number, and when the pages do not hold exactly as many records as were counted. Run it
-again.
+a whole number, and when the pages do not hold exactly as many records as were counted.
+
+In the look before the first addition nothing has been written by then: run it again. A look that
+stops after an addition fails the run and **leaves what was added in place**. The failure says
+what that is (`Added before that:`).
 
 **What reading by pages cannot prove.** When a record is taken away and another is added between
 two pages, so that the number stays what it was, a record can move from a page not yet read to one
@@ -321,7 +324,12 @@ A request the gateway refuses outright (HTTP 4xx) was not carried out, and is re
 
 A refusal that the look before the first addition finds is decided before any request that
 writes, and one such refusal for one server means that nothing is added for any server. That is
-the case for every row below when the gateway does not change while the role runs.
+the case for every row below as far as the first look can see it: in what the gateway lists before
+anything is added.
+
+Some of the rows can first show after an addition, with no other writer at work. What the gateway
+gives back for a server the role has just added can differ from what was sent: an `issuer` it
+found, a setting it kept otherwise.
 
 A refusal that is found later takes nothing back: after an addition, when the gateway does not
 have what was added as it was declared, or by the look after the additions. The failure then says
@@ -330,9 +338,9 @@ what this run added (`Added before that:`), and that it is still there.
 | It refuses when | Why |
 | --- | --- |
 | a server of that name exists with other settings | It would have to change it. The report names the settings that differ. |
-| `allow_all_keys` is true for the server, or the gateway does not say | Every key would get it, whatever was declared. |
+| `allow_all_keys` is true for the server, or the gateway does not say | That setting gives the server to every key, whatever was declared. |
 | the access group exists with other members or other contents | It would have to change it. This is also what happens [after a key is rotated](#after-a-key-is-rotated). |
-| another access group holds the server | That group's keys would get it too. A name that differs by case alone counts as the same name. |
+| another access group names the server | The declaration does not name that group. A name that differs by case alone counts as the same name, and whether the gateway gives that group's keys the server is not worked out. |
 | an organisation, a team, or a key that is not granted the server, mentions it in its own permissions | See [who else reaches a server](#who-else-reaches-a-server). The report names the organisation, the team or the key, and the setting. |
 | an organisation, a team, or a key that is not granted the server, has the server's access group in its own list | The key's own list is what the gateway reads, whatever the group's list of keys says. |
 | the gateway does not show the permissions or the own list of groups of an organisation, a team or a key | It cannot be seen not to reach the server. Silence is not taken as "nothing". |
@@ -495,7 +503,8 @@ run the role again, alone.
   - additions: `POST /v1/mcp/server` and `POST /v1/access_group`;
   - the proof: `POST /mcp/<server name>` (`tools/list`), with each named key's own value.
 
-  A gateway that does not answer one of the reads as that version does stops the run before
-  anything is added.
+  A gateway that does not answer one of the reads as that version does stops the run. In the
+  look before the first addition that is before anything is added. A read that fails after an
+  addition leaves what was added in place, and the failure says what that is.
 
 The module behind the role is `richard_lynch.litellm.mcp_servers`; `ansible-doc` shows it.

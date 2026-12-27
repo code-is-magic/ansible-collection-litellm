@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The requests the mcp_servers module sends to a LiteLLM gateway, and nothing else.
 
-Reads with the master key (the MCP servers, the access groups, one key by its id, every
-organisation, every team and every key with the permissions it has of its own, the toolsets), two
-additions with it (a server, an access group) and one question with a key of its own (the tools of
-one server). There is no request here that changes or deletes anything.
+Reads with the master key (the MCP servers, the access groups, one key by its id, the lists of
+organisations, of teams and of keys as the admin API serves them, each record with the permissions
+it has of its own, the toolsets), two additions with it (a server, an access group) and one question
+with a key of its own (the tools of one server). There is no request here that changes or deletes
+anything.
 
 The gateway gives its keys and its teams in pages, by a place in the list and not from one picture
 of it. ``_every`` stops on every sign that the list changed while it was read. One change it cannot
@@ -121,7 +122,9 @@ class Gateway:
             raise GatewayError("GET %s: the answer is not JSON" % path) from None
 
     def _every(self, path, query, field, counted, named):
-        """Every record of a list the gateway gives in pages, or an error: never a part of it.
+        """The records of a list the gateway gives in pages, as it served them page by page, or an
+        error when the list is seen to have changed meanwhile. It is not a snapshot: the change
+        that the top of this file describes is not seen, and a record can be missing then.
 
         ``query`` takes the page's number, ``field`` holds a page's records, ``counted`` the number
         of records there are in all and ``named`` what tells one record from another. What the
@@ -214,8 +217,9 @@ class Gateway:
         return self._listed(GROUPS)
 
     def keys(self):
-        """Every key the gateway has, each as it lists it in full: its id (never its value), its
-        name, its own list of access groups and the permissions it has of its own."""
+        """The keys as the gateway's admin API serves them to the key it is asked with, page by
+        page (see ``_every`` for what that cannot show), each as it lists it in full: its id (never
+        its value), its name, its own list of access groups and the permissions it has of its own."""
         return self._every(
             KEYS,
             "?return_full_object=true&size=%d&page=%%d" % PAGE,
@@ -225,9 +229,10 @@ class Gateway:
         )
 
     def teams(self):
-        """Every team the gateway has, each with its own list of access groups and the permissions
-        it has of its own. The list names those permissions without showing them, so each team that
-        has some is asked for by itself."""
+        """The teams as the gateway's admin API serves them, page by page (see ``_every`` for what
+        that cannot show), each with its own list of access groups and the permissions it has of
+        its own. The list names those permissions without showing them, so each team that has some
+        is asked for by itself, in a request of its own and so at a later moment than the list."""
         return self._with_permissions(
             self._every(
                 TEAMS, "?page_size=%d&page=%%d" % PAGE, "teams", "total", "team_id"
@@ -239,9 +244,10 @@ class Gateway:
         )
 
     def organisations(self):
-        """Every organisation the gateway has, each with the permissions it has of its own. The
-        gateway gives the list in one answer and not in pages. It names those permissions without
-        showing them, so each organisation that has some is asked for by itself."""
+        """The organisations as the gateway's admin API serves them, each with the permissions it
+        has of its own. The gateway gives the list in one answer and not in pages. It names those
+        permissions without showing them, so each organisation that has some is asked for by
+        itself, in a request of its own and so at a later moment than the list."""
         listed = self._listed(ORGANISATIONS)
         if not isinstance(listed, list) or not all(
             isinstance(each, dict) for each in listed
