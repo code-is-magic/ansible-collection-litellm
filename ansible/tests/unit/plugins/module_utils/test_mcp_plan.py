@@ -42,7 +42,11 @@ def planned(state, kit, declared=None):
         {key for server in declared for key in server["keys"] + server["control_keys"]}
     )
     return mcp_plan.plan(
-        declared, state.servers, state.groups, keys_of(state, kit, names)
+        declared,
+        state.servers,
+        state.groups,
+        keys_of(state, kit, names),
+        kit.others(state),
     )
 
 
@@ -88,7 +92,7 @@ def test_declared_not_scripted_the_declaration_alone_decides_what_is_sent(kit):
     }
     assert mcp_plan.wanted_group(server, kit.TOKENS) == {
         "access_group_name": "mcp-example_tools",
-        "description": "MCP server example_tools, for the keys it is granted to only.",
+        "description": "MCP server example_tools and the keys it is granted to.",
         "access_mcp_server_ids": ["example_tools"],
         "assigned_key_ids": [kit.TOKENS["agent-one"]],
     }
@@ -187,6 +191,8 @@ def test_looks_before_it_changes_what_is_missing_is_reported_as_what_an_apply_ad
         " and the keys agent-one",
         "key agent-one: an apply adds the access group mcp-example_tools to this key's own list of"
         " groups; nothing else on the key changes",
+        "looked at: 0 teams and 3 keys; none of them reaches a declared server but as declared",
+        mcp_plan.NOT_LOOKED_AT,
     ]
 
 
@@ -469,11 +475,12 @@ def test_additive_only_one_refusal_means_nothing_is_added_for_any_server(kit):
 def test_additive_only_a_list_that_is_not_a_list_of_records_is_refused(kit):
     state = kit.State()
     keys = keys_of(state, kit)
-    plan = mcp_plan.plan([kit.declared()], {"error": "x"}, state.groups, keys)
+    others = kit.others(state)
+    plan = mcp_plan.plan([kit.declared()], {"error": "x"}, state.groups, keys, others)
     assert (
         "the gateway's list of MCP servers is not a list of records" in plan["refusals"]
     )
-    plan = mcp_plan.plan([kit.declared()], state.servers, ["x"], keys)
+    plan = mcp_plan.plan([kit.declared()], state.servers, ["x"], keys, others)
     assert (
         "the gateway's list of access groups is not a list of records"
         in plan["refusals"]
@@ -491,6 +498,8 @@ def test_safe_to_run_again_what_is_there_as_declared_is_left_alone(kit):
         "server example_tools: there as declared",
         "access group mcp-example_tools: there as declared, with the server example_tools and the keys agent-one",
         "key agent-one: has the access group mcp-example_tools in its own list of groups",
+        "looked at: 0 teams and 3 keys; none of them reaches a declared server but as declared",
+        mcp_plan.NOT_LOOKED_AT,
     ]
 
 
@@ -540,7 +549,9 @@ def test_safe_to_run_again_a_grant_only_the_group_knows_of_is_refused(kit):
     # A gateway that does not show a key's own list is not held to it.
     keys = keys_of(state, kit)
     keys["agent-one"]["group_ids"] = None
-    plan = mcp_plan.plan([kit.declared()], state.servers, state.groups, keys)
+    plan = mcp_plan.plan(
+        [kit.declared()], state.servers, state.groups, keys, kit.others(state)
+    )
     assert plan["refusals"] == []
     assert (
         "key agent-one: the gateway does not show this key's own list of groups; not compared"
@@ -692,3 +703,156 @@ def test_keeps_values_out_of_sight_a_plan_names_keys_and_never_their_ids(kit):
         for value in kit.VALUES:
             assert value not in said
     assert mcp_plan.key_id(kit.KEYS["agent-one"]) == kit.TOKENS["agent-one"]
+
+
+def test_reached_only_as_declared_a_permission_left_over_from_an_earlier_server_of_the_name_is_refused(
+    kit,
+):
+    # No server of the name is there: the entry names nothing yet, and would the moment one is added.
+    state = kit.State()
+    state.permit(state.keys[kit.TOKENS["agent-three"]], mcp_servers=["example_tools"])
+    plan = planned(state, kit)
+    assert plan["refusals"] == [
+        "the key agent-three is permitted the server example_tools by its own permissions"
+        " (mcp_servers), and the declaration does not grant it the server"
+    ]
+    assert flags(plan) == (False, False, False)
+    assert "looked at: 0 teams and 3 keys" in plan["report"]
+
+
+@pytest.mark.parametrize("entry", ["id-of-example_tools", "example_tools", "tools"])
+def test_reached_only_as_declared_a_permission_names_a_server_by_its_id_its_name_or_its_alias(
+    kit, entry
+):
+    state = kit.State()
+    state.register()
+    state.servers[1]["alias"] = "tools"
+    state.permit(state.team("ops"), mcp_servers=[entry])
+    refused = " | ".join(planned(state, kit)["refusals"])
+    assert (
+        "the team ops is permitted the server example_tools by its own permissions (mcp_servers)"
+        in refused
+    )
+
+
+def test_reached_only_as_declared_the_toolsets_are_asked_for_only_when_one_is_named(kit):
+    state = kit.State()
+    others = kit.others(state)
+    assert mcp_plan.names_toolsets(others) is False
+    state.permit(state.team("ops"), mcp_toolsets=["id-of-handy"])
+    others = kit.others(state)
+    assert mcp_plan.names_toolsets(others) is True
+    # Named, and not listed: that is not taken as a toolset without the server.
+    keys = keys_of(state, kit)
+    unlisted = dict(others, toolsets=None)
+    plan = mcp_plan.plan([kit.declared()], state.servers, state.groups, keys, unlisted)
+    assert "the gateway's list of toolsets is not a list of records" in plan["refusals"]
+    # A toolset of another server is no reason to refuse.
+    state.toolsets.append(
+        {
+            "toolset_id": "id-of-handy",
+            "toolset_name": "handy",
+            "tools": [{"server_id": "id-of-other_tools", "tool_name": "x"}],
+        }
+    )
+    assert planned(state, kit)["refusals"] == []
+    state.toolsets[0]["tools"].append({"server_id": "Example_Tools", "tool_name": "y"})
+    assert planned(state, kit)["refusals"] == [
+        "the team ops is permitted the server example_tools by its own permissions (the toolset"
+        " handy): its keys and its people would get it"
+    ]
+
+
+def test_reached_only_as_declared_a_list_of_teams_or_keys_that_is_no_list_is_refused(kit):
+    state = kit.State()
+    keys = keys_of(state, kit)
+    for field, what in (("teams", "teams"), ("keys", "keys")):
+        others = dict(kit.others(state), **{field: None})
+        plan = mcp_plan.plan([kit.declared()], state.servers, state.groups, keys, others)
+        assert plan["refusals"] == [
+            "the gateway's list of %s is not a list of records" % what
+        ]
+        assert flags(plan) == (False, False, False)
+
+
+def test_reached_only_as_declared_every_plan_says_what_is_not_looked_at(kit):
+    state = kit.State()
+    plan = planned(state, kit)
+    assert mcp_plan.NOT_LOOKED_AT in plan["report"]
+    state.permit(state.team("ops"), mcp_servers=[kit.ALL_SERVERS])
+    plan = planned(state, kit)
+    assert plan["refusals"] and mcp_plan.NOT_LOOKED_AT in plan["report"]
+    # Refused once, however many servers are declared.
+    two = [kit.declared(), kit.declared(name="more_tools")]
+    assert (
+        len(
+            [
+                each
+                for each in planned(state, kit, two)["refusals"]
+                if "every MCP server" in each
+            ]
+        )
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("command", "run-something"),
+        ("args", ["--flag"]),
+        ("env", {"NAME": "value"}),
+        ("spec_path", "/a/spec.json"),
+        ("extra_headers", ["authorization"]),
+        ("oauth_passthrough", True),
+        ("delegate_auth_to_upstream", True),
+        ("is_byok", True),
+        ("token_exchange_endpoint", "https://elsewhere.example.com/token"),
+        ("teams", [{"team_id": "id-of-ops", "team_alias": "ops"}]),
+    ],
+)
+def test_additive_only_a_server_with_a_setting_this_collection_never_sets_is_refused(
+    kit, field, value
+):
+    state = kit.State()
+    state.register()
+    state.servers[1][field] = value
+    plan = planned(state, kit)
+    assert plan["refusals"] == [
+        "the server example_tools is there with settings this collection never sets: %s"
+        % field
+    ]
+    assert "server example_tools: there, not as declared" in plan["report"]
+    assert flags(plan) == (False, False, False)
+    # The setting's name is said, and never what it is set to.
+    if not isinstance(value, bool):
+        assert json.dumps(value) not in json.dumps(plan)
+
+
+def test_additive_only_the_settings_a_gateway_gives_back_unset_or_fills_in_itself_are_no_refusal(
+    kit,
+):
+    state = kit.State()
+    state.register()
+    state.servers[1].update(
+        command=None,
+        args=[],
+        env={},
+        spec_path=None,
+        extra_headers=[],
+        oauth_passthrough=False,
+        delegate_auth_to_upstream=False,
+        is_byok=False,
+        token_exchange_endpoint=None,
+        teams=[],
+        available_on_public_internet=True,
+    )
+    plan = planned(state, kit)
+    assert plan["refusals"] == []
+    assert plan["report"][0] == "server example_tools: there as declared"
+    state.servers[1]["authorization_url"] = "https://tools.example.com/oauth/authorize"
+    plan = planned(state, kit)
+    assert plan["refusals"] == []
+    assert plan["report"][0] == (
+        "server example_tools: there as declared; set there and not compared: authorization_url"
+    )

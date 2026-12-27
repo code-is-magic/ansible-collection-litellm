@@ -19,21 +19,34 @@ description:
   - The one change to an existing record is the gateway's own. Adding an access group that names a
     key puts the new group's id in that key's own list of groups (C(access_group_ids)). Nothing
     else on the key changes.
+  - Before it adds anything it looks at what else would reach a declared server. It reads every
+    team and every key with the permissions each has of its own, and refuses, naming each one, when
+    a team or a key the declaration does not grant the server would reach it. That is a permission
+    that names the server (also one left over from an earlier server of that name), the value for
+    every server, or the server's access group in the own list of a team or of another key.
+  - That look and the additions are not one step. What is granted between them is not seen before
+    the additions, so the same look is made again after them, and the run fails on what it finds.
+  - Some of what reaches a server is not looked at. Every report says what, in a line that begins
+    C(not looked at). A report never says that nobody else reaches a server.
   - After an apply it proves each grant. Every key a server is granted to must list the server's
     tools, and every control key must be refused them for lack of access.
-  - What it returns holds names and statuses only. It never holds a key, a client secret, a key's
-    id or an answer of the gateway.
+  - What it returns holds names and statuses only. It never holds a key, a client secret, the id
+    of a key it was given or an answer of the gateway. A key of someone else's that has no name is
+    called by the id the gateway lists it under.
 author:
   - code-is-magic (@code-is-magic)
 attributes:
   check_mode:
     support: full
     description:
-      - In check mode only C(GET) requests are sent. The report says what an apply would add.
+      - In check mode only C(GET) requests are sent. The report says what an apply would add,
+        and who else would reach a declared server, as an apply's report does.
         The proof of the grants is not run, since it asks with C(POST).
   diff_mode:
     support: none
-    description: No diff is produced. The report says what was found and added.
+    description:
+      - No diff is produced. What is added holds a client's secret, and the one change to a
+        record that was there is the gateway's own. The report says what was found and added.
 options:
   api_url:
     description:
@@ -105,7 +118,9 @@ options:
       static_headers:
         description:
           - Headers the gateway sends to the server with every request.
-          - Not for credentials. The gateway lists them, and they are compared by name here.
+          - Not for credentials. The gateway gives them back in its list of servers, values
+            included, and both their names and their values are compared here. A report names
+            the setting that differs (C(static_headers)) and never a header or its value.
         type: dict
         default: {}
       allowed_tools:
@@ -208,11 +223,22 @@ refusals:
   type: list
   elements: str
 added:
-  description: What this run added, in order.
+  description:
+    - What this run added, in order.
+    - It includes what the gateway did not confirm adding and was found there when it was looked
+      for once more. The report says so for each.
   returned: always
   type: list
   elements: str
   sample: ["server example_tools", "access group mcp-example_tools"]
+unconfirmed:
+  description:
+    - What this run asked the gateway to add without learning the outcome. The gateway did not
+      answer or answered with an error of its own, and it was not there when looked for once more.
+    - It may have been added all the same. Empty when every outcome is known.
+  returned: always
+  type: list
+  elements: str
 would_add:
   description: What an apply would add. In check mode only.
   returned: always
@@ -244,14 +270,33 @@ from ansible_collections.richard_lynch.litellm.plugins.module_utils import (
 from ansible_collections.richard_lynch.litellm.plugins.module_utils.gateway import (
     Gateway,
     GatewayError,
+    refused,
 )
 
 HIDDEN = "[hidden]"
 LOOKED = "Only looked (check mode): no request that writes was sent, and no grant was proved."
 
 
+AGAIN = "Run it again to go on: what is there as declared is left alone."
+AFTER = (
+    "What this run added is still there. Take away what the report names, or remove what was added"
+    " by hand, the access group first and then the server (the role's README says how). Then run it"
+    " again."
+)
+STANDS = (
+    "Every server and access group is there as declared, so each grant stands, proved or not: nothing"
+    " was taken back. To take one back, remove it by hand, the access group first and then the"
+    " server (the role's README says how)."
+)
+
+
 class Stop(Exception):
-    """The run cannot go on: the message is this module's own words."""
+    """The run cannot go on: the message is this module's own words. ``advice`` is what to do
+    about it, when that is not to run it again."""
+
+    def __init__(self, message, advice=None):
+        super().__init__(message)
+        self.advice = advice
 
 
 def argument_spec():
@@ -308,11 +353,19 @@ class Run:
         self.gateway = gateway or Gateway(
             self.api_url, self.master_key, params["timeout"], params["validate_certs"]
         )
+        # What every report begins with, once the gateway is asked anything.
+        self.cautions = mcp_plan.cautions(self.api_url, params["validate_certs"])
+        self.asked = False
+        # What a run says of an addition the gateway did not confirm.
+        self.notes = []
+        # Every team and key the gateway has, as last read.
+        self.others = None
         self.result = {
             "changed": False,
             "report": [],
             "refusals": [],
             "added": [],
+            "unconfirmed": [],
             "would_add": [],
             "proved": False,
             "tools": {},
@@ -334,7 +387,9 @@ class Run:
     def finished(self):
         """The result as it leaves the module."""
         result = dict(self.result)
-        for field in ("report", "refusals", "added", "would_add"):
+        if self.asked:
+            result["report"] = self.cautions + result["report"]
+        for field in ("report", "refusals", "added", "unconfirmed", "would_add"):
             result[field] = [self.hide(line) for line in result[field]]
         result["tools"] = {
             self.hide(server): [self.hide(tool) for tool in tools]
@@ -368,8 +423,10 @@ class Run:
                 "What was declared cannot be registered, and nothing was asked of the gateway."
             )
 
-    def look(self):
-        """The plan from what the gateway has now."""
+    def look(self, again=True):
+        """The plan from what the gateway has now. Its teams and its keys are read again unless
+        ``again`` is false: between two additions the run goes by the lists it read a moment ago."""
+        self.asked = True
         named = sorted(
             {
                 key
@@ -378,8 +435,21 @@ class Run:
             }
         )
         keys = {key: self.gateway.key(self.tokens[key]) for key in named}
+        if again or self.others is None:
+            others = {
+                "teams": self.gateway.teams(),
+                "keys": self.gateway.keys(),
+                "toolsets": None,
+            }
+            if mcp_plan.names_toolsets(others):
+                others["toolsets"] = self.gateway.toolsets()
+            self.others = others
         return mcp_plan.plan(
-            self.servers, self.gateway.servers(), self.gateway.groups(), keys
+            self.servers,
+            self.gateway.servers(),
+            self.gateway.groups(),
+            keys,
+            self.others,
         )
 
     def body(self, server):
@@ -394,35 +464,82 @@ class Run:
             }
         return body
 
+    def send(self, what, request, found):
+        """Send one addition, and say what became of it when the gateway does not.
+
+        A request the gateway refuses outright (HTTP 4xx) was not carried out. Of any other failure
+        (no answer, an error of the gateway's own) the outcome is unknown: the gateway may have
+        added it before it failed. So it is looked for once more. Found, it counts as added and
+        the run goes on. Not found, the run stops and says that it may have been added.
+        ``found`` takes a plan and says whether ``what`` is in it. The plan made here is returned.
+        """
+        failed = None
+        try:
+            request()
+        except GatewayError as error:
+            if refused(error):
+                raise
+            failed = str(error)
+        self.result["changed"] = True
+        if failed is None:
+            self.result["added"].append(what)
+            return self.look(again=False)
+        try:
+            now = self.look(again=False)
+        except GatewayError as error:
+            now, failed = None, "%s; then %s" % (failed, error)
+        if now is None or not found(now):
+            self.result["unconfirmed"].append(what)
+            if now is not None:
+                self.result["report"] = now["report"]
+            raise Stop(
+                "The gateway did not confirm adding the %s (%s), and it was not found when looked for"
+                " once more. It may have been added all the same" % (what, failed),
+                "Look at the gateway before running this again. A run finds what is there and goes"
+                " on from it, or refuses and says why.",
+            )
+        self.notes.append(
+            "%s: the gateway did not confirm adding it (%s); it was looked for once more and is"
+            " there" % (what, failed)
+        )
+        self.result["added"].append(what)
+        return now
+
     def add(self, plan):
         """Add what the plan says is missing: each server, then its group once the server is there
-        as declared. A server no group holds reaches no key, so stopping in between gives nothing
-        away, and the next run goes on from there."""
+        as declared. Stopping in between leaves a server that no access group holds. Its group
+        gives it to no key then, but whatever else reaches a server of that name does: that is what
+        the look before the first addition refuses on, and the look after the last one finds."""
         declared = {server["name"]: server for server in self.servers}
+
+        def entry(now, name):
+            return [each for each in now["servers"] if each["name"] == name][0]
+
         for each in plan["servers"]:
-            server = declared[each["name"]]
+            name, server = each["name"], declared[each["name"]]
             if each["add_server"]:
-                self.gateway.add_server(self.body(server))
-                self.result["changed"] = True
-                self.result["added"].append("server %s" % each["name"])
-                kept = self.look()
-                there = [
-                    now
-                    for now in kept["servers"]
-                    if now["name"] == each["name"] and now["server_there"]
-                ]
-                if kept["refusals"] or not there:
-                    self.result["report"] = kept["report"]
+                kept = self.send(
+                    "server %s" % name,
+                    lambda server=server: self.gateway.add_server(self.body(server)),
+                    lambda now, name=name: entry(now, name)["server_found"],
+                )
+                if kept["refusals"] or not entry(kept, name)["server_there"]:
+                    self.result["report"] = self.notes + kept["report"]
                     self.result["refusals"] = kept["refusals"]
                     raise Stop(
                         "The gateway does not have the server %s as it was declared after adding it, so its"
-                        " access group was not added and no key was given it."
-                        % each["name"]
+                        " access group was not added and no key was given it by this run."
+                        % name,
+                        AFTER,
                     )
             if each["add_group"]:
-                self.gateway.add_group(mcp_plan.wanted_group(server, self.tokens))
-                self.result["changed"] = True
-                self.result["added"].append("access group %s" % each["group"])
+                self.send(
+                    "access group %s" % each["group"],
+                    lambda server=server: self.gateway.add_group(
+                        mcp_plan.wanted_group(server, self.tokens)
+                    ),
+                    lambda now, name=name: entry(now, name)["group_found"],
+                )
 
     def prove(self, plan):
         """Ask for each registered server's tools with each of its keys."""
@@ -446,7 +563,7 @@ class Run:
 
     def said_of_additions(self):
         """What this run did to the keys: the one change to a record that was there before."""
-        lines = []
+        lines = list(self.notes)
         if self.result["added"]:
             lines.append("added by this run: %s" % ", ".join(self.result["added"]))
         groups = {
@@ -490,12 +607,16 @@ class Run:
             self.result["refusals"] = list(plan["refusals"])
         if plan["refusals"] or not all(each["registered"] for each in plan["servers"]):
             raise Stop(
-                "The gateway does not have every server and access group as declared after the apply."
+                "After the apply the gateway does not have every server and access group as declared, or"
+                " something else reaches a declared server: %s"
+                % ("; ".join(plan["refusals"]) or "see the report"),
+                AFTER,
             )
         if not self.prove(plan):
             raise Stop(
                 "The grants are not proved: a key that is granted a server does not list its tools, or a"
-                " control key is not refused it for lack of access."
+                " control key is not refused it for lack of access.",
+                STANDS,
             )
 
 
@@ -507,11 +628,11 @@ def carried_out(run):
     except (Stop, GatewayError) as stop:
         done = ""
         if run.result["added"]:
-            done = (
-                " Added before that: %s. Run it again to go on: what is there as declared is left alone."
-                % ", ".join(run.result["added"])
-            )
-        failure = str(stop).rstrip(".") + "." + done
+            done += " Added before that: %s." % ", ".join(run.result["added"])
+        if run.result["unconfirmed"]:
+            done += " May have been added: %s." % ", ".join(run.result["unconfirmed"])
+        advice = getattr(stop, "advice", None) or (AGAIN if done else "")
+        failure = (str(stop).rstrip(".") + "." + done + " " + advice).rstrip()
     except Exception as error:  # pylint: disable=broad-exception-caught
         # Its kind and where, never its text: an error can quote what it was handling.
         where = traceback.extract_tb(error.__traceback__)[-1]

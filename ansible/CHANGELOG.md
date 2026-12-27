@@ -17,12 +17,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     when the group has other members, when `allow_all_keys` is true for the server, when a named key
     does not exist, and in the other cases its README lists. A setting the gateway does not give
     back is never taken as unchanged when it decides where a server points or who may reach it.
+  - Before it adds anything it reads every team and every key, and refuses, by name, when one
+    that was not declared would reach a declared server: by its own permissions (also an entry
+    left over from an earlier server of the name), by the value for every server, or by having
+    the server's access group in its own list. It looks again after its additions. Every report
+    says what is not looked at: an admin's keys and the master key, whoever submitted a server
+    that was there before, users who sign in without a key, and anything granted after the look.
   - The one change to an existing record: a key that is granted a server gets the new group's id in
     its own list of groups.
   - `--check` sends no request that writes and reports what an apply would add.
   - After an apply it proves each grant: every granted key lists the server's tools, and every
     control key is refused them for lack of access.
   - A second apply reports no change, and an apply that stopped halfway is completed by the next.
+  - An addition whose outcome the gateway did not say (no answer, an error of its own) is looked
+    for once more: found, it counts; not found, the run fails and says that it may have been added.
+  - A report begins with a caution when the keys cross the network unencrypted, or the gateway's
+    certificate is not checked.
   - The task that is given the keys is `no_log`; what the role reports holds names and statuses only.
 - `mcp_servers`: the module the role calls.
 

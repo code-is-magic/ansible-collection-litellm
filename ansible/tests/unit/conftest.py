@@ -2,10 +2,28 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A stand-in for a LiteLLM gateway's admin API and its MCP endpoint, in a thread.
 
-It keeps servers, access groups and keys as LiteLLM v1.112.2 does where this collection depends on
-it: a new access group's id is put in the own list of each key it names (a key that does not exist
-is skipped without a word), a key gets a server only through a group that both sides know, and a
-key that may not have a server is told so with an MCP error in an HTTP 200.
+It keeps servers, access groups, keys and teams as LiteLLM v1.112.2 does where this collection
+depends on it:
+
+- A new access group's id is put in the own list of each key it names (a key that does not exist
+  is skipped without a word).
+- What a key reaches is read from the key's side: the access groups in the key's own list and in
+  its team's, and the permissions the key and its team have of their own (``mcp_servers``, the
+  keys of ``mcp_tool_permissions``, toolsets, and in a team's the value for every server). The
+  list of keys an access group keeps is the record of a grant, not what is read.
+- A permission names a server by its id, its name or its alias, and one that names no server stays
+  where it is and starts to work when a server of that name is added.
+- A key that is regenerated keeps its record and gets a new id, and every access group that had
+  the old id has the new one in its place. A key that is deleted is taken out of the access groups
+  in its own list.
+- Keys and teams are listed in pages with the number of records and of pages. The list of teams
+  names each team's permissions without showing them; ``/team/info`` shows them.
+- A key that may not have a server is told so with an MCP error in an HTTP 200, in the same words
+  whether it is not granted the server or the server is not there.
+
+Where it is simpler than the real one: a key that has permissions of its own and a team that has
+some get both (the real one gives what the two share), and users, organisations, end users and
+agents are not kept at all.
 
 It is also worse than the real one, on purpose: it quotes back the credential it was sent in every
 error, and its list of servers gives the client's secret back. Nothing this collection reports may
@@ -25,6 +43,7 @@ import os
 import sys
 import threading
 import types
+import urllib.parse
 
 import pytest
 
@@ -80,6 +99,9 @@ GROUP_SHAPE = {
     "assigned_team_ids": [],
     "assigned_key_ids": [],
 }
+ALL_SERVERS = "all-proxy-mcpservers"
+# The most records the real one gives in a page of keys or of teams.
+PAGE = 100
 EVERYONE = dict(
     GROUP_SHAPE,
     access_group_id="id-of-everyone",
@@ -121,11 +143,21 @@ class State:
         self.keys = {
             token: {
                 "key_alias": name,
+                "team_id": None,
                 "access_group_ids": ["id-of-everyone"],
+                "object_permission_id": None,
                 "spend": 0.0,
             }
             for name, token in TOKENS.items()
         }
+        self.teams = {}  # by team_id: team_alias, access_group_ids, object_permission
+        self.toolsets = []  # toolset_id, toolset_name, tools: [{server_id, tool_name}]
+        self.page = PAGE  # the most records in a page, whatever is asked for
+        self.one_page = False  # every page asked for is answered with the first
+        self.hides = set()  # what an answer leaves out: "team permissions", "key permissions",
+        # "key permission ids", "key groups in the list", "team groups", "totals"
+        self.redirects = {}  # (method, path) -> the address it sends the asker on to
+        self.breaks = {}  # (method, path) -> after doing it: "an error" or "no answer", in order
         self.calls = []  # (method, path without its query), in order
         self.addresses = []  # each request's path as it came, query included
         self.headers = []  # each request's headers, names in lowercase
@@ -186,6 +218,99 @@ class State:
         for token in tokens:
             self.keys[token]["access_group_ids"].append("id-of-%s" % group)
 
+    def permit(self, row, **permission):
+        """Give a key's or a team's record permissions of its own."""
+        row["object_permission_id"] = "id-of-a-permission"
+        row["object_permission"] = dict(
+            {"object_permission_id": "id-of-a-permission", "mcp_servers": []},
+            **permission,
+        )
+
+    def team(self, name, **has):
+        """Add a team, and give its record back."""
+        row = dict(
+            {
+                "team_id": "id-of-%s" % name,
+                "team_alias": name,
+                "access_group_ids": [],
+                "object_permission_id": None,
+                "blocked": False,
+            },
+            **has,
+        )
+        self.teams[row["team_id"]] = row
+        return row
+
+    def key(self, name, value, **has):
+        """Add a key, and give its record back."""
+        token = hashlib.sha256(value.encode()).hexdigest()
+        self.keys[token] = dict(
+            {
+                "key_alias": name,
+                "team_id": None,
+                "access_group_ids": [],
+                "object_permission_id": None,
+                "spend": 0.0,
+            },
+            **has,
+        )
+        return self.keys[token]
+
+    def regenerate(self, old, new):
+        """Give the key with the value ``old`` the value ``new``, as the gateway regenerates one:
+        the record stays, its id is new, and each access group that had the old id has the new."""
+        before = hashlib.sha256(old.encode()).hexdigest()
+        after = hashlib.sha256(new.encode()).hexdigest()
+        self.keys[after] = self.keys.pop(before)
+        for group in self.groups:
+            group["assigned_key_ids"] = [
+                after if each == before else each for each in group["assigned_key_ids"]
+            ]
+
+    def delete(self, value):
+        """Delete the key with ``value``, as the gateway does: out of the access groups in its
+        own list too."""
+        token = hashlib.sha256(value.encode()).hexdigest()
+        gone = self.keys.pop(token)
+        for group in self.groups:
+            if group["access_group_id"] in gone["access_group_ids"]:
+                group["assigned_key_ids"] = [
+                    each for each in group["assigned_key_ids"] if each != token
+                ]
+
+    def reaches(self, token, name):
+        """Whether the key with the id ``token`` reaches the server called ``name``."""
+        there = [
+            each
+            for each in self.servers
+            if name in (each.get("server_name"), each.get("alias"))
+        ]
+        if not there:
+            return False
+        known = {there[0].get(key) for key in ("server_id", "server_name", "alias")}
+        key = self.keys[token]
+        team = self.teams.get(key.get("team_id")) or {}
+        groups = set(key.get("access_group_ids") or [])
+        groups |= set(team.get("access_group_ids") or [])
+        held = any(
+            group["access_group_id"] in groups
+            and known & set(group["access_mcp_server_ids"])
+            for group in self.groups
+        )
+        for row in (key, team):
+            permission = row.get("object_permission") or {}
+            held = held or bool(known & set(permission.get("mcp_servers") or []))
+            held = held or bool(known & set(permission.get("mcp_tool_permissions") or {}))
+            held = held or any(
+                toolset["toolset_id"] in (permission.get("mcp_toolsets") or [])
+                and known & {tool["server_id"] for tool in toolset["tools"]}
+                for toolset in self.toolsets
+            )
+        everything = ALL_SERVERS in (
+            (team.get("object_permission") or {}).get("mcp_servers") or []
+        )
+        return held or everything or bool(there[0].get("allow_all_keys"))
+
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -197,9 +322,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def state(self) -> State:
         return self.server.state  # type: ignore[attr-defined]
 
-    def say(self, status, answer, kind="application/json"):
+    def say(self, status, answer, kind="application/json", location=None):
         body = (answer if isinstance(answer, str) else json.dumps(answer)).encode()
         self.send_response(status)
+        if location:
+            self.send_header("Location", location)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -216,24 +343,112 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         queued = state.fails.get((self.command, path))
         if queued:
             return self.say(queued.pop(0), {"error": "the stand-in was told to fail"})
+        onward = state.redirects.get((self.command, path))
+        if onward:
+            return self.say(307, {"error": "it is over there"}, location=onward)
+        broken = state.breaks.get((self.command, path))
+        if broken:
+            # Do it, and then fail to say so: the request is carried out and its asker is not told.
+            how = broken.pop(0)
+            self.said = lambda *args, **kwargs: None
+            self.answer(state, path, query, body)
+            del self.said
+            if how == "an error":
+                return self.say(500, {"error": "the stand-in failed after doing it"})
+            self.close_connection = True
+            return None
+        return self.answer(state, path, query, body)
+
+    def said(self, status, answer, kind="application/json", location=None):
+        return self.say(status, answer, kind, location)
+
+    def answer(self, state, path, query, body):
         if path.startswith("/mcp/"):
             return self.tools(path[len("/mcp/") :], body)
         bearer = self.headers.get("Authorization", "")
         if bearer != "Bearer %s" % MASTER:
             # Real servers do this: quote back what they were sent.
-            return self.say(401, {"error": "not the master key: %s" % bearer})
+            return self.said(401, {"error": "not the master key: %s" % bearer})
         call = (self.command, path)
+        asked = dict(urllib.parse.parse_qsl(query))
         if call == ("GET", "/v1/mcp/server"):
-            return self.say(200, state.servers)
+            return self.said(200, state.servers)
         if call == ("GET", "/v1/access_group"):
-            return self.say(200, [self.with_keys(group) for group in state.groups])
+            return self.said(200, [self.with_keys(group) for group in state.groups])
         if call == ("GET", "/key/info"):
             return self.key(query.partition("key=")[2])
+        if call == ("GET", "/key/list"):
+            return self.keys(asked)
+        if call == ("GET", "/v2/team/list"):
+            return self.teams(asked)
+        if call == ("GET", "/team/info"):
+            return self.team(asked)
+        if call == ("GET", "/v1/mcp/toolset"):
+            return self.said(200, state.toolsets)
         if call == ("POST", "/v1/mcp/server"):
             return self.add_server(body)
         if call == ("POST", "/v1/access_group"):
             return self.add_group(body)
-        return self.say(405, {"error": "the stand-in knows no such call"})
+        return self.said(405, {"error": "the stand-in knows no such call"})
+
+    def paged(self, rows, asked, size, field, counted):
+        """One page of ``rows``, with the number of records and of pages, as the gateway pages."""
+        state = self.state
+        most = min(int(asked.get(size) or 10), PAGE, state.page)
+        page = 1 if state.one_page else int(asked.get("page") or 1)
+        answer = {
+            field: rows[(page - 1) * most : page * most],
+            counted: len(rows),
+            "total_pages": -(-len(rows) // most),
+        }
+        if "totals" in state.hides:
+            del answer[counted], answer["total_pages"]
+        return self.said(200, answer)
+
+    def keys(self, asked):
+        state = self.state
+        rows = []
+        for token in sorted(state.keys):
+            row = dict(state.keys[token], token=token)
+            if "key permissions" in state.hides:
+                row.pop("object_permission", None)
+            if "key permission ids" in state.hides:
+                row.pop("object_permission", None)
+                del row["object_permission_id"]
+            if "key groups in the list" in state.hides:
+                del row["access_group_ids"]
+            rows.append(row)
+        if asked.get("return_full_object") != "true":
+            rows = [row["token"] for row in rows]  # the real one's default: the ids alone
+        return self.paged(rows, asked, "size", "keys", "total_count")
+
+    def teams(self, asked):
+        state = self.state
+        rows = []
+        for team_id in sorted(state.teams):
+            # The list names a team's permissions and does not show them.
+            row = dict(state.teams[team_id], object_permission=None)
+            if "team groups" in state.hides:
+                del row["access_group_ids"]
+            rows.append(row)
+        return self.paged(rows, asked, "page_size", "teams", "total")
+
+    def team(self, asked):
+        found = self.state.teams.get(asked.get("team_id"))
+        if found is None:
+            return self.said(404, {"detail": {"message": "Team not found"}})
+        info = dict(found)
+        if "team permissions" in self.state.hides:
+            info["object_permission"] = None
+        return self.said(
+            200,
+            {
+                "team_id": found["team_id"],
+                "team_info": info,
+                "keys": [],
+                "team_memberships": [],
+            },
+        )
 
     def with_keys(self, group):
         """A group as the gateway lists it: with the name of each of its keys."""
@@ -246,7 +461,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def key(self, token):
         found = self.state.keys.get(token)
         if found is None:
-            return self.say(
+            return self.said(
                 404,
                 {
                     "error": {
@@ -258,7 +473,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         info = dict(found)
         if not self.state.shows_key_groups:
             del info["access_group_ids"]
-        return self.say(200, {"key": token, "info": info})
+        return self.said(200, {"key": token, "info": info})
 
     def add_server(self, body):
         state = self.state
@@ -274,14 +489,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         ]
         state.credentials = body.get("credentials") or {}
         if taken:
-            return self.say(
+            return self.said(
                 400,
                 {"detail": {"error": "An MCP server with that name already exists"}},
             )
         kept = dict({"server_id": "id-of-%s" % body["server_name"]}, **body)
         kept.update(state.keeps)
         state.servers.append(kept)
-        return self.say(201, kept)
+        return self.said(201, kept)
 
     def add_group(self, body):
         state = self.state
@@ -290,7 +505,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             for each in state.groups
             if each["access_group_name"] == body["access_group_name"]
         ]:
-            return self.say(409, {"detail": "Access group already exists"})
+            return self.said(409, {"detail": "Access group already exists"})
         group = dict(
             copy.deepcopy(GROUP_SHAPE),
             access_group_id="id-of-%s" % body["access_group_name"],
@@ -305,23 +520,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     state.keys[token]["access_group_ids"].append(
                         group["access_group_id"]
                     )
-        return self.say(201, self.with_keys(group))
+        return self.said(201, self.with_keys(group))
 
     def tools(self, name, body):
         state = self.state
         value = self.headers.get("x-litellm-api-key", "")[len("Bearer ") :]
         token = hashlib.sha256(value.encode()).hexdigest()
         there = [each for each in state.servers if each.get("server_name") == name]
-        # Both sides have to know: the group names the key, and the key's own list has the group.
-        held = any(
-            name in group["access_mcp_server_ids"]
-            and token in group["assigned_key_ids"]
-            and group["access_group_id"]
-            in state.keys.get(token, {}).get("access_group_ids", [])
-            for group in state.groups
-        ) or any(each.get("allow_all_keys") for each in there)
         if token not in state.keys:
             return self.say(401, {"error": "no such key: %s" % value})
+        held = state.reaches(token, name)
         if state.serves == "broken":
             return self.say(502, "the stand-in's upstream is down", "text/plain")
         if there and state.serves != "nobody" and (held or state.serves == "anyone"):
@@ -358,16 +566,42 @@ class _Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
 
-@pytest.fixture
-def stand_in():
-    """A gateway as someone else left it: one server of theirs, one group with every key."""
+def _served():
     server = _Server(("127.0.0.1", 0), _Handler)
     server.state = State()  # type: ignore[attr-defined]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     server.url = "http://127.0.0.1:%d" % server.server_address[1]  # type: ignore[attr-defined]
+    return server
+
+
+@pytest.fixture
+def stand_in():
+    """A gateway as someone else left it: one server of theirs, one group with every key."""
+    server = _served()
     yield server
     server.shutdown()
     server.server_close()
+
+
+@pytest.fixture
+def elsewhere():
+    """A second address, where nothing this collection sends may ever arrive."""
+    server = _served()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def others(state):
+    """Every team and key of ``state``, as the module reads them from the gateway."""
+    return {
+        "teams": [copy.deepcopy(state.teams[each]) for each in sorted(state.teams)],
+        "keys": [
+            dict(copy.deepcopy(state.keys[token]), token=token)
+            for token in sorted(state.keys)
+        ],
+        "toolsets": copy.deepcopy(state.toolsets),
+    }
 
 
 def params(url, servers=None, **changed):
@@ -401,10 +635,12 @@ def kit():
         GROUP=GROUP,
         VALUES=VALUES,
         DENIED=DENIED,
+        ALL_SERVERS=ALL_SERVERS,
         THEIRS=THEIRS,
         EVERYONE=EVERYONE,
         COLLECTIONS_ROOT=COLLECTIONS_ROOT,
         State=State,
         declared=declared,
+        others=others,
         params=params,
     )

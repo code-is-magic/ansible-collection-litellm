@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The requests the mcp_servers module sends to a LiteLLM gateway, and nothing else.
 
-Three reads with the master key (the MCP servers, the access groups, one key by its id), two
-additions with it (a server, an access group) and one question with a key of its own (the tools of
-one server). There is no request here that changes or deletes anything.
+Reads with the master key (the MCP servers, the access groups, one key by its id, every team and
+every key with the permissions it has of its own, the toolsets), two additions with it (a server,
+an access group) and one question with a key of its own (the tools of one server). There is no
+request here that changes or deletes anything.
 
 A ``GatewayError`` carries this file's own words only: the method, the path without its query, an
 HTTP status or the kind of failure. Never an answer's body, a header or a key.
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 
 from ansible.module_utils.urls import open_url
 
@@ -22,14 +24,31 @@ LIMIT = 16 * 1024 * 1024
 OK = 200
 CREATED = 201
 NOT_FOUND = 404
+REFUSED = range(400, 500)
 SERVERS = "/v1/mcp/server"
 GROUPS = "/v1/access_group"
 KEY = "/key/info"
+KEYS = "/key/list"
+TEAMS = "/v2/team/list"
+TEAM = "/team/info"
+TOOLSETS = "/v1/mcp/toolset"
+# The most records the gateway gives in one page of its keys or its teams.
+PAGE = 100
+# More pages than this is not a list this collection reads to its end: it stops and says so.
+PAGES = 1000
 TOOLS_LIST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
 
 
 class GatewayError(Exception):
-    """The gateway did not answer as this collection can go on from."""
+    """The gateway did not answer as this collection can go on from.
+
+    ``status`` is the HTTP status it answered with, or None when it did not answer or its answer
+    could not be read.
+    """
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 class Gateway:
@@ -84,14 +103,53 @@ class Gateway:
             method, path, {"Authorization": "Bearer %s" % self.master_key}, body, query
         )
 
-    def _listed(self, path):
-        status, text = self._admin("GET", path)
+    def _listed(self, path, query=""):
+        status, text = self._admin("GET", path, query=query)
         if status != OK:
-            raise GatewayError("GET %s: HTTP %s" % (path, status))
+            raise GatewayError("GET %s: HTTP %s" % (path, status), status)
         try:
             return json.loads(text)
         except ValueError:
             raise GatewayError("GET %s: the answer is not JSON" % path) from None
+
+    def _every(self, path, query, field, counted, named):
+        """Every record of a list the gateway gives in pages, or an error: never a part of it.
+
+        ``query`` takes the page's number, ``field`` holds a page's records, ``counted`` the number
+        of records there are in all and ``named`` what tells one record from another. A list that
+        changes while it is read can come out short: that is an error too, and the run is run again.
+        """
+        rows, page = [], 1
+        while True:
+            answer = self._listed(path, query % page)
+            listed = answer.get(field) if isinstance(answer, dict) else None
+            total = answer.get(counted) if isinstance(answer, dict) else None
+            pages = answer.get("total_pages") if isinstance(answer, dict) else None
+            if (
+                not isinstance(listed, list)
+                or not all(isinstance(each, dict) for each in listed)
+                or not isinstance(total, int)
+                or not isinstance(pages, int)
+            ):
+                raise GatewayError(
+                    "GET %s: the answer is not a page of records with the number of records and of"
+                    " pages, so the list cannot be seen to be whole" % path
+                )
+            rows += listed
+            if page >= pages:
+                break
+            page += 1
+            if page > PAGES:
+                raise GatewayError(
+                    "GET %s: more than %d pages, and the list was not read to its end"
+                    % (path, PAGES)
+                )
+        if len({str(row.get(named)) for row in rows if row.get(named)}) < total:
+            raise GatewayError(
+                "GET %s: the pages hold fewer records than the gateway counts, so the list is not"
+                " whole" % path
+            )
+        return rows
 
     def servers(self):
         """The gateway's MCP servers, as it lists them."""
@@ -101,6 +159,44 @@ class Gateway:
         """The gateway's access groups, as it lists them."""
         return self._listed(GROUPS)
 
+    def keys(self):
+        """Every key the gateway has, each as it lists it in full: its id (never its value), its
+        name, its own list of access groups and the permissions it has of its own."""
+        return self._every(
+            KEYS,
+            "?return_full_object=true&size=%d&page=%%d" % PAGE,
+            "keys",
+            "total_count",
+            "token",
+        )
+
+    def teams(self):
+        """Every team the gateway has, each with its own list of access groups and the permissions
+        it has of its own. The list names those permissions without showing them, so each team that
+        has some is asked for by itself."""
+        teams = self._every(
+            TEAMS, "?page_size=%d&page=%%d" % PAGE, "teams", "total", "team_id"
+        )
+        for team in teams:
+            if team.get("object_permission_id") and not isinstance(
+                team.get("object_permission"), dict
+            ):
+                answer = self._listed(
+                    TEAM,
+                    "?include_members=false&key_limit=1&team_id=%s"
+                    % urllib.parse.quote(str(team.get("team_id")), safe=""),
+                )
+                info = answer.get("team_info") if isinstance(answer, dict) else None
+                if isinstance(info, dict) and isinstance(
+                    info.get("object_permission"), dict
+                ):
+                    team["object_permission"] = info["object_permission"]
+        return teams
+
+    def toolsets(self):
+        """The gateway's toolsets, as it lists them: each with the servers its tools are of."""
+        return self._listed(TOOLSETS)
+
     def key(self, token):
         """What the gateway has of the key with the id ``token``: whether it is there, the name it
         is known by, and its own list of access groups (None when the gateway does not show one)."""
@@ -108,7 +204,7 @@ class Gateway:
         if status == NOT_FOUND:
             return {"token": token, "found": False, "alias": None, "group_ids": None}
         if status != OK:
-            raise GatewayError("GET %s: HTTP %s" % (KEY, status))
+            raise GatewayError("GET %s: HTTP %s" % (KEY, status), status)
         try:
             info = json.loads(text).get("info")
         except (ValueError, AttributeError):
@@ -128,7 +224,7 @@ class Gateway:
     def _add(self, path, body):
         status = self._admin("POST", path, body)[0]
         if status not in (OK, CREATED):
-            raise GatewayError("POST %s: HTTP %s" % (path, status))
+            raise GatewayError("POST %s: HTTP %s" % (path, status), status)
 
     def add_server(self, server):
         """Add one MCP server. ``server`` is the request's body, its client's id and secret included."""
@@ -150,3 +246,9 @@ class Gateway:
         except GatewayError:
             return {"status": None, "content": ""}
         return {"status": status, "content": text}
+
+
+def refused(error):
+    """Whether the gateway said no to a request outright (HTTP 4xx): it then did not do it. Any
+    other failure of a request that writes leaves its outcome unknown."""
+    return error.status in REFUSED

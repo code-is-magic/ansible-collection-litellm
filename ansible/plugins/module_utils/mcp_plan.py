@@ -4,8 +4,11 @@
 
 The module adds an MCP server and one access group that holds that server and the keys it is granted
 to. It changes and removes nothing, so whatever the gateway has already must be exactly what the
-module would have added, or it refuses. Every line made here is built from names and statuses: the
-name of a server, a group, a key or a setting, an HTTP status, an MCP error code, a tool's name.
+module would have added, or it refuses. It also refuses when a team or another key would reach a
+declared server by a way that is not the access group: by its own permissions, or by having the
+group in its own list. Every line made here is built from names and statuses: the name of a server,
+a group, a key, a team or a setting, an HTTP status, an MCP error code, a tool's name. A key that
+has no name is called by the id the gateway lists it under, never by a value.
 """
 
 from __future__ import annotations
@@ -31,6 +34,33 @@ COMPARED = (
 # them back for every server; one it does not give back is a refusal, never "unchanged".
 REQUIRED = ("url", "transport", "auth_type", "mcp_access_groups")
 REQUIRED_WITH_AUTH = ("oauth2_flow", "token_url")
+# Settings this collection never sets, each of which changes what a server runs, what is sent to it
+# or who reaches it. A server that is there with one of them set is not the server that was declared.
+NEVER_SET = (
+    "command",
+    "args",
+    "env",
+    "spec_path",
+    "extra_headers",
+    "oauth_passthrough",
+    "delegate_auth_to_upstream",
+    "is_byok",
+    "token_exchange_endpoint",
+    "teams",
+)
+# Settings this collection does not set either, but which a gateway may fill in by itself from what
+# the server publishes about its own sign-in. They are said in the report and not compared.
+FOUND_BY_THE_GATEWAY = ("authorization_url", "registration_url", "issuer")
+# In a team's own permissions: every MCP server the gateway has.
+ALL_SERVERS = "all-proxy-mcpservers"
+# What no run looks at. It is said in every report, so that "nobody else reaches it" is never read
+# into a report that could not have known.
+NOT_LOOKED_AT = (
+    "not looked at: the keys of an admin and the master key, which reach every server; whoever"
+    " submitted a server that was there before this run, who reaches it too; what a user who signs in"
+    " without a key of their own is permitted by their own record; anything that is granted after"
+    " this look"
+)
 # What an access group must say of itself: the servers it holds, and the keys and teams it is given to.
 GROUP_REQUIRED = ("access_mcp_server_ids", "assigned_key_ids", "assigned_team_ids")
 # What else an access group can grant or be given to: a group this collection adds has none of it.
@@ -161,7 +191,7 @@ def wanted_server(server):
         "auth_type": "oauth2" if auth else "none",
         "static_headers": dict(server.get("static_headers") or {}),
         "allowed_tools": list(server.get("allowed_tools") or []),
-        # No key gets the server by itself: only the access group below gives it.
+        # The server's own settings give it to no key. What else gives it is looked at apart.
         "mcp_access_groups": [],
         "allow_all_keys": False,
     }
@@ -178,8 +208,7 @@ def wanted_group(server, tokens):
     """
     return {
         "access_group_name": group_name(server),
-        "description": "MCP server %s, for the keys it is granted to only."
-        % server["name"],
+        "description": "MCP server %s and the keys it is granted to." % server["name"],
         "access_mcp_server_ids": [server["name"]],
         "assigned_key_ids": sorted(tokens[key] for key in server["keys"]),
     }
@@ -320,10 +349,24 @@ def _plan_server(server, live_servers, refusals, report):
             " server points or who may reach it is not taken as unchanged"
             % (name, ", ".join(unsaid))
         )
+    other = [
+        key
+        for key in NEVER_SET
+        if _plain(live.get(key)) is not None and live.get(key) is not False
+    ]
+    if other:
+        refusals.append(
+            "the server %s is there with settings this collection never sets: %s"
+            % (name, ", ".join(other))
+        )
+        differs += other
     silent = [key for key in COMPARED if key not in live and key not in unsaid]
     unseen = (
         "; not given back, so not compared: %s" % ", ".join(silent) if silent else ""
     )
+    found = [key for key in FOUND_BY_THE_GATEWAY if _plain(live.get(key)) is not None]
+    if found:
+        unseen += "; set there and not compared: %s" % ", ".join(found)
     state = " as declared"
     if differs:
         state = ", not as declared"
@@ -334,7 +377,7 @@ def _plan_server(server, live_servers, refusals, report):
 
 
 def _plan_group(server, live_groups, known, tokens, keys, refusals, report):
-    """Whether the access group is to be added; with what it is, if it is there as declared."""
+    """Whether the access group is to be added; whether it is there as declared; its id, if there."""
     name, label = server["name"], group_name(server)
     wanted = wanted_group(server, tokens)
     granted = ", ".join(sorted(server["keys"]))
@@ -369,8 +412,9 @@ def _plan_group(server, live_groups, known, tokens, keys, refusals, report):
                 "key %s: an apply adds the access group %s to this key's own list of groups; %s"
                 % (key, label, ONE_CHANGE)
             )
-        return True, False
+        return True, False, None
     live = ours[0]
+    its_id = live.get("access_group_id")
     unsaid = [key for key in GROUP_REQUIRED if not isinstance(live.get(key), list)]
     differs = [
         key
@@ -391,7 +435,7 @@ def _plan_group(server, live_groups, known, tokens, keys, refusals, report):
     if unsaid or differs:
         state = "not as declared" if differs else "not seen to be as declared"
         report.append("access group %s: there, %s" % (label, state))
-        return False, False
+        return False, False, its_id
     report.append(
         "access group %s: there as declared, with the server %s and the keys %s"
         % (label, name, granted)
@@ -404,7 +448,7 @@ def _plan_group(server, live_groups, known, tokens, keys, refusals, report):
                 "key %s: the gateway does not show this key's own list of groups; not compared"
                 % key
             )
-        elif live.get("access_group_id") in listed:
+        elif its_id in listed:
             report.append(
                 "key %s: has the access group %s in its own list of groups"
                 % (key, label)
@@ -416,18 +460,188 @@ def _plan_group(server, live_groups, known, tokens, keys, refusals, report):
                 " one-sided, as after two writers changed the key's groups at once"
                 % (label, key)
             )
-    return False, whole
+    return False, whole, its_id
 
 
-def plan(declared, live_servers, live_groups, keys):
+def names_toolsets(others):
+    """Whether a team or a key in ``others`` names a toolset: only then are the toolsets listed."""
+    return any(
+        isinstance(row, dict)
+        and isinstance(row.get("object_permission"), dict)
+        and bool(row["object_permission"].get("mcp_toolsets"))
+        for rows in (others.get("teams"), others.get("keys"))
+        if isinstance(rows, list)
+        for row in rows
+    )
+
+
+def _called(row, kind):
+    """What a team or a key of someone else's is called: its name, or the id the gateway lists it under."""
+    name, its_id = (
+        (row.get("team_alias"), row.get("team_id"))
+        if kind == "team"
+        else (row.get("key_alias"), row.get("token"))
+    )
+    if name:
+        return "the %s %s" % (kind, name)
+    return "a %s without a name (id %s)" % (kind, its_id)
+
+
+def _permission(row, who, refusals):
+    """The permissions ``row`` has of its own, or a refusal when the gateway does not show them."""
+    found = row.get("object_permission")
+    if isinstance(found, dict):
+        return found
+    if "object_permission_id" not in row:
+        _refuse(
+            refusals,
+            "the gateway does not say whether %s has permissions of its own (object_permission_id):"
+            " it cannot be seen not to reach a declared server" % who,
+        )
+    elif row["object_permission_id"]:
+        _refuse(
+            refusals,
+            "the gateway does not show the permissions %s has of its own: it cannot be seen not to"
+            " reach a declared server" % who,
+        )
+    return {}
+
+
+def _own_groups(row, who, refusals):
+    """The access groups in the own list of ``row``, or a refusal when the gateway does not show it."""
+    if "access_group_ids" not in row:
+        _refuse(
+            refusals,
+            "the gateway does not show the own list of access groups of %s (access_group_ids): it"
+            " cannot be seen not to reach a declared server" % who,
+        )
+        return []
+    listed = row["access_group_ids"]
+    return [str(each) for each in listed] if isinstance(listed, list) else []
+
+
+def _reached_by(permission, known, toolsets):
+    """The settings of ``permission`` by which a server that is known as ``known`` is reached."""
+    by = []
+    listed = permission.get("mcp_servers")
+    if isinstance(listed, list) and {_fold(each) for each in listed} & known:
+        by.append("mcp_servers")
+    tools = permission.get("mcp_tool_permissions")
+    if isinstance(tools, dict) and {_fold(each) for each in tools} & known:
+        by.append("mcp_tool_permissions")
+    named = permission.get("mcp_toolsets")
+    for toolset in toolsets if isinstance(named, list) and named else []:
+        if toolset.get("toolset_id") not in named:
+            continue
+        tools = toolset.get("tools")
+        if not isinstance(tools, list):
+            by.append("a toolset that does not say what it holds")
+        elif {
+            _fold(each.get("server_id")) for each in tools if isinstance(each, dict)
+        } & known:
+            by.append(
+                "the toolset %s" % (toolset.get("toolset_name") or "without a name")
+            )
+    return by
+
+
+def _everything(permission):
+    """Whether ``permission`` holds the value that stands for every MCP server."""
+    listed = permission.get("mcp_servers")
+    return isinstance(listed, list) and _fold(ALL_SERVERS) in {
+        _fold(each) for each in listed
+    }
+
+
+def _plan_others(declared, reach, others, tokens, refusals, report):
+    """A refusal for each team, and each key the declaration does not grant a server, that would
+    reach that server otherwise than as declared.
+
+    ``reach`` has, by the name of each declared server, the ids and names it is known by and the id
+    of its access group when the group is there. A leftover counts: a permission that names a
+    server which is not there yet starts to work the moment a server of that name is added.
+    """
+    before = len(refusals)
+    teams = _records(others.get("teams"), "teams", refusals)
+    keys = _records(others.get("keys"), "keys", refusals)
+    toolsets = others.get("toolsets")
+    if names_toolsets(others):
+        toolsets = _records(toolsets, "toolsets", refusals)
+    for team in teams:
+        who = _called(team, "team")
+        permission = _permission(team, who, refusals)
+        groups = _own_groups(team, who, refusals)
+        if _everything(permission):
+            _refuse(
+                refusals,
+                "%s is permitted every MCP server (%s in its own permissions): its keys and its"
+                " people would get every declared server" % (who, ALL_SERVERS),
+            )
+        for server in declared:
+            name = server["name"]
+            known, group_id = reach[name]
+            by = _reached_by(permission, known, toolsets or [])
+            if by:
+                refusals.append(
+                    "%s is permitted the server %s by its own permissions (%s): its keys and its"
+                    " people would get it" % (who, name, ", ".join(by))
+                )
+            if group_id is not None and str(group_id) in groups:
+                refusals.append(
+                    "%s has the access group %s in its own list of groups: its keys and its people"
+                    " would get the server %s" % (who, group_name(server), name)
+                )
+    for key in keys:
+        who = _called(key, "key")
+        permission = _permission(key, who, refusals)
+        groups = _own_groups(key, who, refusals)
+        if _everything(permission):
+            # LiteLLM v1.112.2 reads this value in a team's permissions only. In a key's it is
+            # refused all the same: what it would do in another version is not guessed at.
+            _refuse(
+                refusals,
+                "%s holds the value that stands for every MCP server (%s) in its own permissions:"
+                " it is not taken to be without effect" % (who, ALL_SERVERS),
+            )
+        for server in declared:
+            name = server["name"]
+            known, group_id = reach[name]
+            granted = key.get("token") in {tokens[each] for each in server["keys"]}
+            by = _reached_by(permission, known, toolsets or [])
+            if by and granted:
+                report.append(
+                    "%s is permitted the server %s by its own permissions too (%s), not only through"
+                    " the access group: taking the group away does not take that away"
+                    % (who, name, ", ".join(by))
+                )
+            elif by:
+                refusals.append(
+                    "%s is permitted the server %s by its own permissions (%s), and the declaration"
+                    " does not grant it the server" % (who, name, ", ".join(by))
+                )
+            if group_id is not None and str(group_id) in groups and not granted:
+                refusals.append(
+                    "%s has the access group %s in its own list of groups, and the declaration does"
+                    " not grant it the server %s: the key's own list is what the gateway reads"
+                    % (who, group_name(server), name)
+                )
+    looked = "looked at: %d teams and %d keys" % (len(teams), len(keys))
+    if len(refusals) == before:
+        looked += "; none of them reaches a declared server but as declared"
+    report.append(looked)
+
+
+def plan(declared, live_servers, live_groups, keys, others):
     """What an apply would add, and every reason not to go on.
 
     ``declared`` is the list of servers, ``live_servers`` and ``live_groups`` the gateway's lists.
     ``keys`` has, for each key the declaration names, what the gateway said of the value given for
     it: ``token`` (its id), ``found``, ``alias`` and ``group_ids`` (its own list of groups, or None).
+    ``others`` has the gateway's every team (``teams``) and every key (``keys``), each with the
+    permissions it has of its own, and its ``toolsets`` when one of them names a toolset.
     One refusal anywhere means that nothing at all is added.
     """
-    refusals, report, servers = [], [], []
+    refusals, report, servers, reach = [], [], [], {}
     live_servers = _records(live_servers, "MCP servers", refusals)
     live_groups = _records(live_groups, "access groups", refusals)
     tokens = {name: found["token"] for name, found in keys.items()}
@@ -437,27 +651,56 @@ def plan(declared, live_servers, live_groups, keys):
         add_server, server_there, known = _plan_server(
             server, live_servers, refusals, report
         )
-        add_group, group_there = _plan_group(
+        add_group, group_there, group_id = _plan_group(
             server, live_groups, known, tokens, keys, refusals, report
         )
+        reach[server["name"]] = (known, group_id)
         servers.append(
             {
                 "name": server["name"],
                 "group": group_name(server),
                 "add_server": add_server,
                 "add_group": add_group,
+                # Whether one is there at all, as declared or not: what a second look goes by.
+                "server_found": not add_server,
+                "group_found": not add_group,
                 "server_there": server_there,
                 "registered": server_there and group_there and len(refusals) == before,
             }
         )
+    _plan_others(declared, reach, others, tokens, refusals, report)
     if refusals:
         for each in servers:
             each.update(add_server=False, add_group=False, registered=False)
     return {
         "refusals": refusals,
-        "report": report + ["REFUSED: %s" % reason for reason in refusals],
+        "report": report
+        + [NOT_LOOKED_AT]
+        + ["REFUSED: %s" % reason for reason in refusals],
         "servers": servers,
     }
+
+
+LOOPBACK = re.compile(
+    r"https?://(localhost|127(\.[0-9]{1,3}){3}|\[::1\])(:[0-9]+)?(/|\Z)", re.IGNORECASE
+)
+
+
+def cautions(api_url, validate_certs):
+    """What a report says first when the keys went, or would go, somewhere they can be read."""
+    lines = []
+    address = api_url.lower()
+    if address.startswith("http://") and not LOOPBACK.match(api_url):
+        lines.append(
+            "CAUTION: the gateway's address is http:// and not this host's own: the master key and"
+            " every key that is asked with cross the network unencrypted"
+        )
+    if address.startswith("https://") and not validate_certs:
+        lines.append(
+            "CAUTION: the gateway's certificate is not checked (validate_certs is false): the master"
+            " key and every key that is asked with go to whoever answers at that address"
+        )
+    return lines
 
 
 def _messages(reply):
@@ -519,11 +762,15 @@ def turned_away(reply):
 
 
 def refused_for_lack_of_access(reply, texts=ACCESS_DENIED_TEXTS):
-    """Whether the gateway said no because the key is not granted the server, and for nothing else.
+    """Whether the gateway said no in the words it has for a key that is not granted the server.
 
-    A key that does not exist, a server that is not there and a request the gateway could not read
-    are turned away too, and prove nothing about who may use the server. So the no has to come as
-    the gateway says this one: HTTP 403 or an MCP error, in the words of ``texts``.
+    A key that does not exist and a request the gateway could not read are turned away too, and
+    prove nothing about who may use the server. So the no has to come as the gateway says this one:
+    HTTP 403 or an MCP error, in the words of ``texts``.
+
+    The words alone do not tell a server the key may not have from a server that is not there:
+    LiteLLM v1.112.2 says the same of both. The module asks only once its own look has found the
+    server and its group there as declared, and that look is what rules the second reading out.
     """
     if not turned_away(reply) or reply.get("status") not in (OK, FORBIDDEN):
         return False

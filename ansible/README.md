@@ -13,7 +13,7 @@ ansible-galaxy collection install richard_lynch.litellm
 
 | Kind | Name | What it does |
 | --- | --- | --- |
-| role | [`config_mcp`](roles/config_mcp/README.md) | Registers MCP servers in the gateway and grants each to named keys, through an access group per server. Additive only, with a check mode that writes nothing and a proof of each grant after an apply. |
+| role | [`config_mcp`](roles/config_mcp/README.md) | Registers MCP servers in the gateway and grants each to named keys, through an access group per server. Additive only, with a check mode that writes nothing, a look at who else would reach a server, and a proof of each grant after an apply. It does not promise that nobody else reaches a server: its README says [what it does not look at](roles/config_mcp/README.md#who-else-reaches-a-server). |
 | module | `mcp_servers` | What the role calls. `ansible-doc richard_lynch.litellm.mcp_servers` |
 
 Installing or configuring LiteLLM itself is not part of this collection.

@@ -12,6 +12,8 @@ Each test's name begins with the point it proves:
 - ``safe_to_run_again``: a second apply reports changed=0.
 - ``keeps_values_out_of_sight``: every task that touches a value is no_log, and no value is printed.
 - ``documents``: the role's README says what a user has to know, and its sample reports are real.
+- ``reached_only_as_declared``: the play stops when a team or another key would reach a declared
+  server, says in every report what it does not look at, and looks again after its additions.
 
 Every play of every test passes through ``play`` below, which fails on a value in what was printed.
 """
@@ -326,8 +328,35 @@ def test_keeps_values_out_of_sight_nothing_the_play_prints_holds_a_value_at_any_
         ("the header an agent sends", "x-litellm-api-key: Bearer <key>"),
         ("removal by hand, the group first", "the group first, then the server"),
         ("how the group is removed", "-X DELETE"),
-        ("what happens after a key is rotated", "silently loses the server"),
-        ("what to do after a key is rotated", "Delete the group by hand"),
+        ("that a regenerated key keeps the server", "The key keeps the server."),
+        (
+            "that a key made again does not get the server",
+            "The new key does not get the server",
+        ),
+        ("what to do after a key was made again", "Delete the group by hand"),
+        ("which side of the grant counts", "The key's own list is the grant."),
+        (
+            "that it promises nobody else reaches a server in no report",
+            "The role cannot promise that, and no report of it says so.",
+        ),
+        ("that an admin's keys are not looked at", "Keys of an admin, and the master key."),
+        (
+            "that the submitter of a server is not looked at",
+            "Whoever submitted a server that was there before the run.",
+        ),
+        (
+            "that the look and the additions are not one step",
+            "The look and the additions are not one step",
+        ),
+        ("what an addition of unknown outcome is called", "`May have been added:`"),
+        (
+            "that a failed proof takes nothing back",
+            "A proof that fails takes nothing back.",
+        ),
+        (
+            "that the denial's words do not tell a missing server apart",
+            'Those words do not tell "not granted" from "no such server"',
+        ),
         (
             "not beside another writer",
             "Do not run the role while anything else writes the same keys' access groups",
@@ -354,10 +383,36 @@ def test_documents_the_reports_the_readme_shows_are_what_a_run_prints(stand_in, 
         assert line in text, line
     stand_in.state.groups[1]["assigned_key_ids"] = [
         kit.TOKENS["agent-three"]
-    ]  # as after a rotation
+    ]  # as after the key was deleted and made again
     rotated = mcp_servers.carried_out(mcp_servers.Run(kit.params(stand_in.url), False))
     assert [
         line
         for line in rotated["report"]
         if line.startswith("REFUSED: ") and line in text
     ]
+
+
+def test_reached_only_as_declared_a_team_that_would_reach_the_server_stops_the_play_by_name(
+    stand_in, kit, tmp_path
+):
+    state = stand_in.state
+    state.permit(state.team("ops"), mcp_servers=[kit.ALL_SERVERS])
+    went_well, printed = play(tmp_path, kit, given(kit, stand_in.url))
+    assert not went_well
+    assert (
+        "the team ops is permitted every MCP server (all-proxy-mcpservers in its own permissions)"
+        in printed
+    )
+    assert "Refused, and nothing was added" in printed
+    assert state.writes() == []
+
+
+def test_reached_only_as_declared_every_play_prints_what_was_not_looked_at(
+    stand_in, kit, tmp_path
+):
+    said = "not looked at: the keys of an admin and the master key, which reach every server"
+    went_well, printed = play(tmp_path, kit, given(kit, stand_in.url), "--check")
+    assert went_well and said in printed
+    went_well, printed = play(tmp_path, kit, given(kit, stand_in.url))
+    assert went_well and said in printed
+    assert "looked at: 0 teams and 3 keys" in printed
