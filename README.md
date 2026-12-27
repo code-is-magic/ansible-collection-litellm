@@ -34,3 +34,8 @@ with a Claude Code skill: [docs/template/lifecycles.md](docs/template/lifecycles
 Commit and push as usual from the host or the container: the git hooks run in the devcontainer.
 `main` is protected: changes land by squash-merged PR once CI is green. Repository settings
 (rulesets, environments, Pages) are code in `.github/`: `make repo-check`, `make repo-apply`.
+
+## Licence
+
+GPL-3.0-or-later. The text is in [LICENSE](LICENSE); the collection carries a copy of its own
+in [`ansible/LICENSE`](ansible/LICENSE), so that the tarball Galaxy serves holds it.

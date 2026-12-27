@@ -29,3 +29,7 @@ Installing or configuring LiteLLM itself is not part of this collection.
 [docs/template/ansible.md](../docs/template/ansible.md) says how the collection is checked and
 released. Its unit tests run the module and the role against a stand-in for the gateway's admin API
 (`tests/unit/conftest.py`); nothing in them reaches a real gateway.
+
+## Licence
+
+GPL-3.0-or-later. The text is in [LICENSE](LICENSE).
