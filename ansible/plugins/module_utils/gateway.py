@@ -123,8 +123,9 @@ class Gateway:
 
     def _every(self, path, query, field, counted, named):
         """The records of a list the gateway gives in pages, as it served them page by page, or an
-        error when the list is seen to have changed meanwhile. It is not a snapshot: the change
-        that the top of this file describes is not seen, and a record can be missing then.
+        error when a page is not what it has to be or the list is seen to have changed meanwhile.
+        It is not a snapshot: the change that the top of this file describes is not seen, and a
+        record can be missing then.
 
         ``query`` takes the page's number, ``field`` holds a page's records, ``counted`` the number
         of records there are in all and ``named`` what tells one record from another. What the

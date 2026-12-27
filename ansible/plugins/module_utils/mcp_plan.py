@@ -568,8 +568,8 @@ def _plan_group(server, live_groups, known, tokens, keys, refusals, report):
             )
         elif held & known:
             refusals.append(
-                "the access group %s names the server %s already, and the declaration does not"
-                " name that group" % (theirs, name)
+                "the access group %s names the server %s already, and it is not the group"
+                " declared for that server" % (theirs, name)
             )
     if not ours:
         report.append(
@@ -969,9 +969,11 @@ def plan(declared, live_servers, live_groups, keys, others):
     it: ``token`` (its id), ``found``, ``alias`` and ``group_ids`` (its own list of groups, or None).
     ``others`` has the organisations (``organisations``), the teams (``teams``) and the keys
     (``keys``) as the gateway's admin API served them, each with the permissions it has of its own,
-    and its ``toolsets`` when one of them names a toolset. They are lists read page by page and not
-    a snapshot, so a record can be missing from them. A plan with one refusal anywhere adds nothing
-    at all; what was added before a later plan found a refusal stays.
+    and its ``toolsets`` when one of them names a toolset. The keys and the teams were read page by
+    page, the organisations in one answer, and the permissions of a team or an organisation each in
+    a request of its own. That is not a snapshot, so a record can be missing from the paged lists.
+    The module adds nothing when the plan of the look before the first addition holds a refusal;
+    what it added before a later plan held one stays.
 
     The report made here does not hold ``NOT_LOOKED_AT``: the module ends every report with it,
     also the report of a run that never got as far as a plan.

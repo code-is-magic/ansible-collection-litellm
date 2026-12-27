@@ -328,8 +328,8 @@ def test_additive_only_another_group_that_holds_the_server_is_refused(kit, held)
     state.groups[0]["access_mcp_server_ids"].append(held)
     plan = planned(state, kit)
     assert (
-        "the access group everyone names the server example_tools already, and the declaration does"
-        " not name that group"
+        "the access group everyone names the server example_tools already, and it is not the group"
+        " declared for that server"
         in (plan["refusals"])
     )
     assert flags(plan) == (False, False, False)
@@ -351,8 +351,8 @@ def test_additive_only_another_group_that_holds_the_server_under_another_case_is
         state.groups[0]["access_mcp_server_ids"].append(held)
     plan = planned(state, kit)
     assert (
-        "the access group everyone names the server example_tools already, and the declaration does"
-        " not name that group"
+        "the access group everyone names the server example_tools already, and it is not the group"
+        " declared for that server"
         in plan["refusals"]
     )
     assert flags(plan) == (False, False, False)
@@ -367,8 +367,8 @@ def test_additive_only_another_group_that_holds_the_server_under_another_case_st
     state.groups[0]["access_mcp_server_ids"].append("EXAMPLE_TOOLS")
     plan = planned(state, kit)
     assert (
-        "the access group everyone names the server example_tools already, and the declaration does"
-        " not name that group"
+        "the access group everyone names the server example_tools already, and it is not the group"
+        " declared for that server"
         in plan["refusals"]
     )
     assert flags(plan) == (False, False, False)
@@ -408,8 +408,8 @@ def test_additive_only_a_group_that_does_not_say_what_it_holds_is_refused(kit, c
     assert planned(state, kit)["refusals"] == []
     state.groups[0]["access_mcp_servers"] = [{"id": "ID-OF-EXAMPLE_TOOLS", "name": None}]
     assert planned(state, kit)["refusals"] == [
-        "the access group everyone names the server example_tools already, and the declaration does"
-        " not name that group"
+        "the access group everyone names the server example_tools already, and it is not the group"
+        " declared for that server"
     ]
 
 

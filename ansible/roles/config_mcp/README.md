@@ -58,7 +58,7 @@ each of them one of two things holds, and a test fails when a way has neither:
 | an organisation's own permissions, which the gateway gives to each of its keys that has none of its own | read | Refused, whoever is in the organisation now. See [below](#what-the-look-reads). |
 | the values that stand for every server (all-proxy-mcpservers, all-team-mcpservers), in the permissions of a key, a team or an organisation | read | Refused wherever one is found. The gateway reads the first, in a team's permissions; the role does not rely on the rest being without effect. |
 | a toolset that a key, a team or an organisation names, when it holds a tool of the server | read | Refused. So is a toolset that is named and is not in the gateway's list, or does not say what it holds. |
-| another access group that holds the server | read | Refused: the group names the server, and the declaration does not name that group. |
+| another access group that holds the server | read | Refused: the group names the server, and it is not the group declared for that server. |
 | the server's own tags (mcp_access_groups), by which a permission can name it | read | A server is added with none. One that is there with any is refused. |
 | the server's own setting that gives it to every key (allow_all_keys) | read | Refused when it is true, or not given back. |
 | the server's own settings that hand it to teams or let a caller through on a credential of the caller's own (teams, oauth_passthrough, delegate_auth_to_upstream, is_byok) | read | Refused when one of them is set. |
@@ -139,7 +139,7 @@ a whole number, and when the pages do not hold exactly as many records as were c
 
 In the look before the first addition nothing has been written by then: run it again. A look that
 stops after an addition fails the run and **leaves what was added in place**. The failure says
-what that is (`Added before that:`).
+what was added (`Added before that:`) and what may have been (`May have been added:`).
 
 **What reading by pages cannot prove.** When a record is taken away and another is added between
 two pages, so that the number stays what it was, a record can move from a page not yet read to one
@@ -340,7 +340,7 @@ what this run added (`Added before that:`), and that it is still there.
 | a server of that name exists with other settings | It would have to change it. The report names the settings that differ. |
 | `allow_all_keys` is true for the server, or the gateway does not say | That setting gives the server to every key, whatever was declared. |
 | the access group exists with other members or other contents | It would have to change it. This is also what happens [after a key is rotated](#after-a-key-is-rotated). |
-| another access group names the server | The declaration does not name that group. A name that differs by case alone counts as the same name, and whether the gateway gives that group's keys the server is not worked out. |
+| another access group names the server | It is not the group declared for that server. A name that differs by case alone counts as the same name, and whether the gateway gives that group's keys the server is not worked out. |
 | an organisation, a team, or a key that is not granted the server, mentions it in its own permissions | See [who else reaches a server](#who-else-reaches-a-server). The report names the organisation, the team or the key, and the setting. |
 | an organisation, a team, or a key that is not granted the server, has the server's access group in its own list | The key's own list is what the gateway reads, whatever the group's list of keys says. |
 | the gateway does not show the permissions or the own list of groups of an organisation, a team or a key | It cannot be seen not to reach the server. Silence is not taken as "nothing". |
@@ -505,6 +505,7 @@ run the role again, alone.
 
   A gateway that does not answer one of the reads as that version does stops the run. In the
   look before the first addition that is before anything is added. A read that fails after an
-  addition leaves what was added in place, and the failure says what that is.
+  addition leaves what was added in place, and the failure says what was added and what may have
+  been.
 
 The module behind the role is `richard_lynch.litellm.mcp_servers`; `ansible-doc` shows it.
