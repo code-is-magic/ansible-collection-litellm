@@ -64,7 +64,7 @@ UNNAMED = (
 HASH_SHAPED = re.compile(r"[0-9A-Fa-f]{64}")
 # What the report of a look that found nothing says, whatever else it says.
 LOOKED_AT = (
-    "looked at: 0 organisations, 0 teams and 3 keys; none of them reaches a declared server but as"
+    "looked at: 0 organisations, 0 teams and 3 keys; none of them mentions a declared server but as"
     " declared"
 )
 
@@ -729,18 +729,19 @@ def reach(state, kit, what):
     name, group = "example_tools", "mcp-example_tools"
     third = state.keys[kit.TOKENS["agent-three"]]
     by_key = (
-        "the key agent-three is permitted the server example_tools by its own permissions (%s),"
+        "the key agent-three mentions the server example_tools in its own permissions (%s),"
         " and the declaration does not grant it the server"
     )
     by_team = (
-        "the team ops is permitted the server example_tools by its own permissions (%s): its"
-        " keys and its people would get it"
+        "the team ops mentions the server example_tools in its own permissions (%s): a"
+        " team's servers go to its keys and its people, and a declaration names keys only"
     )
     if what == "a team is permitted every server":
         state.permit(state.team("ops"), mcp_servers=[kit.ALL_SERVERS])
         return (
-            "the team ops is permitted every MCP server (all-proxy-mcpservers in its own"
-            " permissions): its keys and its people would get every declared server"
+            "the team ops mentions every MCP server (all-proxy-mcpservers in its own"
+            " permissions): in a team's list of servers the gateway reads that value as every"
+            " server it has"
         )
     if what == "a team names a server that is not there yet":
         state.permit(state.team("ops"), mcp_servers=[name])
@@ -758,8 +759,9 @@ def reach(state, kit, what):
     if what == "a team without a name names the server":
         state.permit(state.team(None, team_id="team-0001"), mcp_servers=[name])
         return (
-            "a team without a name (id team-0001) is permitted the server example_tools by its"
-            " own permissions (mcp_servers): its keys and its people would get it"
+            "a team without a name (id team-0001) mentions the server example_tools in its"
+            " own permissions (mcp_servers): a team's servers go to its keys and its people, and a"
+            " declaration names keys only"
         )
     if what == "a team has the group in its own list":
         state.register()
@@ -793,13 +795,13 @@ def reach(state, kit, what):
     if what == "a control key names the server":
         state.permit(state.keys[kit.TOKENS["agent-two"]], mcp_servers=[name])
         return (
-            "the key agent-two is permitted the server example_tools by its own permissions"
+            "the key agent-two mentions the server example_tools in its own permissions"
             " (mcp_servers), and the declaration does not grant it the server"
         )
     if what == "a key without a name names the server":
         state.permit(state.key(None, STRANGER), mcp_servers=[name])
         return (
-            "%s is permitted the server example_tools by its own permissions (mcp_servers), and the"
+            "%s mentions the server example_tools in its own permissions (mcp_servers), and the"
             " declaration does not grant it the server" % (UNNAMED % (1, 1))
         )
     if what == "another key has the group in its own list":
@@ -847,7 +849,7 @@ def reach(state, kit, what):
             " (access_group_ids): it cannot be seen not to reach a declared server"
         )
     organisation = (
-        "the organisation acme is permitted the server example_tools by its own permissions"
+        "the organisation acme mentions the server example_tools in its own permissions"
         " (mcp_servers): the gateway gives an organisation's servers to each of its keys that has"
         " none of its own, whether the declaration names the key or not"
     )
@@ -908,9 +910,10 @@ def reach(state, kit, what):
         state.register()
         state.servers[1]["issuer"] = "https://issuer.example.com"
         return (
-            "the server example_tools has an issuer set (issuer): the gateway then gets its token"
-            " where that issuer says and not at token_url, so the token address that is compared"
-            " here is not the one it uses"
+            "the server example_tools is there with an issuer (issuer), and the gateway's list"
+            " does not say whether it was set for the server or found by the gateway: one that was"
+            " set displaces token_url, so the token address the gateway uses cannot be established"
+            " here"
         )
     if what == "the gateway lists only a part of its keys":
         state.lists = {kit.TOKENS["agent-two"], kit.TOKENS["agent-three"]}
@@ -994,8 +997,8 @@ def test_reached_only_as_declared_a_granted_key_that_names_the_server_itself_is_
     result = carried_out(stand_in, kit)
     assert (result["failure"], result["proved"]) == ("", True)
     assert (
-        "the key agent-one is permitted the server example_tools by its own permissions too"
-        " (mcp_servers), not only through the access group: taking the group away does not take"
+        "the key agent-one mentions the server example_tools in its own permissions too"
+        " (mcp_servers), beside the access group: taking the group away does not take"
         " that away" in result["report"]
     )
 
@@ -1009,7 +1012,7 @@ def test_reached_only_as_declared_a_key_that_names_another_server_is_no_refusal(
     result = carried_out(stand_in, kit)
     assert (result["failure"], result["refusals"]) == ("", [])
     assert (
-        "looked at: 0 organisations, 1 teams and 3 keys; none of them reaches a declared server"
+        "looked at: 0 organisations, 1 teams and 3 keys; none of them mentions a declared server"
         " but as declared" in result["report"]
     )
 
@@ -1030,9 +1033,9 @@ def test_reached_only_as_declared_every_page_of_keys_and_of_teams_is_read(
         )
     result = carried_out(stand_in, kit, check=True)
     refused = " | ".join(result["refusals"])
-    assert "the team zulu is permitted the server example_tools" in refused
+    assert "the team zulu mentions the server example_tools" in refused
     for name in ("agent-two", "agent-three"):
-        assert "the key %s is permitted the server example_tools" % name in refused
+        assert "the key %s mentions the server example_tools" % name in refused
     assert state.calls.count(("GET", "/key/list")) == 3
     assert state.calls.count(("GET", "/v2/team/list")) == 3
     # Only the team that has permissions of its own is asked for by itself.
@@ -1093,7 +1096,7 @@ def test_reached_only_as_declared_every_report_says_what_was_not_looked_at(
 
 
 def test_reached_only_as_declared_it_looks_again_after_the_additions(stand_in, kit):
-    # The look and the additions are not one step: a team is permitted the server in between.
+    # The look and the additions are not one step: a team mentions the server in between.
     state = stand_in.state
 
     class Meddled(gateway.Gateway):
@@ -1108,8 +1111,8 @@ def test_reached_only_as_declared_it_looks_again_after_the_additions(stand_in, k
     result = mcp_servers.carried_out(run)
     assert result["failure"].startswith(
         "After the apply the gateway does not have every server and access group as declared, or"
-        " something else reaches a declared server: the team ops is permitted the server"
-        " example_tools by its own permissions (mcp_servers)"
+        " something else mentions a declared server: the team ops mentions the server"
+        " example_tools in its own permissions (mcp_servers)"
     )
     assert "Added before that: server example_tools, access group mcp-example_tools." in (
         result["failure"]
@@ -1334,7 +1337,7 @@ def test_reached_only_as_declared_the_organisations_are_read_and_asked_for_one_b
     result = carried_out(stand_in, kit)
     assert (result["failure"], result["proved"]) == ("", True)
     assert (
-        "looked at: 2 organisations, 0 teams and 3 keys; none of them reaches a declared server"
+        "looked at: 2 organisations, 0 teams and 3 keys; none of them mentions a declared server"
         " but as declared" in result["report"]
     )
     assert state.calls.count(("GET", "/organization/list")) == 1
@@ -1364,8 +1367,8 @@ def test_reached_only_as_declared_the_look_after_the_additions_reads_everything_
     nothing_hidden_is_said(state, kit, result)
     assert result["failure"].startswith(
         "After the apply the gateway does not have every server and access group as declared, or"
-        " something else reaches a declared server: the %s ops is permitted the server"
-        " example_tools by its own permissions (mcp_tool_permissions)"
+        " something else mentions a declared server: the %s ops mentions the server"
+        " example_tools in its own permissions (mcp_tool_permissions)"
         % who.split()[1]
     )
     assert result["proved"] is False
@@ -1483,8 +1486,12 @@ def test_reached_only_as_declared_what_reading_by_pages_cannot_see_the_look_afte
 ):
     # A key taken away and another added between two pages, so that the count stays what it was:
     # every page is full, no key comes twice and the count is exact, and still the key that moved
-    # to a page already read is never seen. No reading by pages can rule that out, and the README
-    # says so. The run goes on, and the look after its additions reads the lists again.
+    # to a page already read is never seen. No reading by pages can rule that out: the look is a
+    # read of lists as the gateway serves them and not a snapshot, so it does not prove that it
+    # read a list whole. Here the key that was missed had the server in its own permissions before
+    # the look, and the additions made that work. The report of this very run says, in the line
+    # every report ends with, that such a grant is among what is not looked at. The look after
+    # the additions reads the lists again and fails the run, with the additions made.
     state = stand_in.state
     monkeypatch.setattr(gateway, "PAGE", 1)
     first, second = strangers(kit, 2)
@@ -1501,11 +1508,20 @@ def test_reached_only_as_declared_what_reading_by_pages_cannot_see_the_look_afte
     assert result["added"] == ["server example_tools", "access group mcp-example_tools"]
     assert result["failure"].startswith(
         "After the apply the gateway does not have every server and access group as declared, or"
-        " something else reaches a declared server: %s is permitted the server example_tools"
+        " something else mentions a declared server: %s mentions the server example_tools"
         % (UNNAMED % (1, 2))
     )
     assert "What this run added is still there." in result["failure"]
     assert result["proved"] is False
+    # The limit is said in this report, and in every other: it is the last line's.
+    missed = (
+        "a grant that was there before the look and that the look missed because the gateway's"
+        " lists changed while they were read (they are read as the gateway serves them, page by"
+        " page, which is not a snapshot)"
+    )
+    assert missed in result["report"][-1]
+    assert result["report"][-1] == mcp_plan.NOT_LOOKED_AT
+    assert state.reaches(hashlib.sha256(second.encode()).hexdigest(), "example_tools")
 
 
 READ_PATHS = [
@@ -1653,15 +1669,16 @@ def test_keeps_values_out_of_sight_no_id_of_any_key_is_said_wherever_the_gateway
         assert STRANGER_ID not in said and STRANGER_ID.upper() not in said
         assert unknown not in said
         assert (
-            "the team [hidden] is permitted the server example_tools by its own permissions"
-            " (mcp_servers): its keys and its people would get it" in result["refusals"]
+            "the team [hidden] mentions the server example_tools in its own permissions"
+            " (mcp_servers): a team's servers go to its keys and its people, and a declaration"
+            " names keys only" in result["refusals"]
         )
-        assert [line for line in result["refusals"] if line.startswith("the key [hidden] is")]
-        assert [
-            line
-            for line in result["refusals"]
-            if line.startswith("the organisation of-[hidden] is")
-        ]
+        for who in ("the key [hidden]", "the organisation of-[hidden]"):
+            assert [
+                line
+                for line in result["refusals"]
+                if line.startswith(who + " mentions the server example_tools")
+            ], who
         assert "[hidden]" in result["failure"]
     assert state.writes() == []
 
@@ -1689,8 +1706,9 @@ def test_keeps_values_out_of_sight_an_id_of_a_key_that_is_not_shaped_like_one_is
     result = mcp_servers.carried_out(run)
     assert odd not in json.dumps(result)
     assert result["refusals"] == [
-        "the team [hidden] is permitted the server example_tools by its own permissions"
-        " (mcp_servers): its keys and its people would get it"
+        "the team [hidden] mentions the server example_tools in its own permissions"
+        " (mcp_servers): a team's servers go to its keys and its people, and a declaration"
+        " names keys only"
     ]
 
 
@@ -1780,3 +1798,57 @@ def test_reached_only_as_declared_an_answer_that_is_not_the_list_it_has_to_be_st
     assert (result["changed"], result["added"]) == (False, [])
     assert {method for method, _path in state.calls} == {"GET"}
     assert settled(state) == before
+
+
+def test_additive_only_an_issuer_the_gateway_finds_for_a_new_server_stops_the_run_after_adding_it(
+    stand_in, kit
+):
+    # The role sets no issuer. A gateway that looks at what the server publishes can find one, and
+    # shows it like one that was set. The run stops after the server, adds no group, and says what
+    # it added and why it cannot go on.
+    state = stand_in.state
+    state.keeps = dict(kit.DISCOVERED)
+    result = carried_out(stand_in, kit)
+    assert state.writes() == [ADDED[0]]
+    assert result["added"] == ["server example_tools"]
+    assert (
+        "REFUSED: the server example_tools is there with an issuer (issuer), and the gateway's list"
+        " does not say whether it was set for the server or found by the gateway: one that was set"
+        " displaces token_url, so the token address the gateway uses cannot be established here"
+        in result["report"]
+    )
+    assert "Added before that: server example_tools." in result["failure"]
+    assert "What this run added is still there." in result["failure"]
+    assert kit.DISCOVERED["issuer"] not in json.dumps(result)
+    nothing_hidden_is_said(state, kit, result)
+
+
+def test_says_the_one_change_a_refusal_after_adding_a_server_does_not_say_that_no_key_got_it(
+    stand_in, kit
+):
+    # The server was taken away once, and its access group stayed, with the key in it. The role
+    # adds the server again, the gateway shows it otherwise than declared, and the run stops
+    # before it would add a group. It added none: and still the key has the server from the
+    # moment it is there, by the group that was there before. The failure says what the run
+    # knows, not that no key got the server.
+    state = stand_in.state
+    state.register()
+    state.servers.pop(1)
+    one = kit.TOKENS["agent-one"]
+    assert not state.reaches(one, "example_tools")
+    state.keeps = dict(kit.DISCOVERED)
+    result = carried_out(stand_in, kit)
+    assert state.writes() == [ADDED[0]]
+    assert state.reaches(one, "example_tools")
+    assert result["failure"] == (
+        "The gateway does not have the server example_tools as it was declared after adding it, so"
+        " this run added no access group for it and put no group in any key's own list. What was"
+        " there before may already give keys this server: an access group that holds its name does"
+        " so from the moment the server is there. Added before that: server example_tools. What"
+        " this run added is still there. Take away what the report names, or remove what was added"
+        " by hand, the access group first and then the server (the role's README says how). Then"
+        " run it again."
+    )
+    assert "no key was given" not in result["failure"]
+    assert result["proved"] is False
+    nothing_hidden_is_said(state, kit, result)

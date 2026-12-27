@@ -5,13 +5,16 @@
 The module adds an MCP server and one access group that holds that server and the keys it is granted
 to. It changes and removes nothing, so whatever the gateway has already must be exactly what the
 module would have added, or it refuses. It also refuses when an organisation, a team or another key
-would reach a declared server by a way that is not the access group: by its own permissions, or by
-having the group in its own list.
+mentions a declared server otherwise than as declared: in its own permissions, or by having the
+group in its own list. A mention is what a refusal establishes. Whether the gateway would let that
+record reach the server by it is not worked out.
 
 ``LAYERS`` is the list of every way by which LiteLLM v1.112.2 lets a caller reach an MCP server.
-Each is either read here, whole, before the first addition and again after the last, with a refusal
-when it gives a declared server to someone the declaration does not name; or it is not looked at,
-and then it is named in ``NOT_LOOKED_AT``, which every report of the module ends with.
+Each is either read here, as the gateway's admin API serves it, before the first addition and again
+after the last, with a refusal when it mentions a declared server for someone the declaration does
+not name; or it is not looked at, and then it is named in ``NOT_LOOKED_AT``, which every report of
+the module ends with. The lists of keys and of teams come page by page and are not a snapshot. What
+a look missed because they changed while they were read is therefore itself in ``NOT_LOOKED_AT``.
 
 What the gateway gives is read as what it must be. A field this file goes by that is missing, or
 that is not of the kind it has to be, is a refusal that names the record and the field. It is never
@@ -68,9 +71,11 @@ EVERY_SERVER = ("all-proxy-mcpservers", "all-team-mcpservers")
 ALL_SERVERS = EVERY_SERVER[0]
 READ, NOT_READ = "read", "not looked at"
 # Every way by which LiteLLM v1.112.2 lets a caller reach an MCP server: what it is called here, how
-# this collection treats it, and the words for it. A way that is read is read whole before the first
-# addition and after the last, and what it gives to anyone the declaration does not name is a
-# refusal. A way that is not looked at is said in every report. There is no third kind.
+# this collection treats it, and the words for it. A way that is read is read as the gateway's admin
+# API serves it, before the first addition and after the last, and a record of it that mentions a
+# declared server for anyone the declaration does not name is a refusal. That is a read of lists,
+# not a snapshot: the way "changing lists" says what it can miss. A way that is not looked at is said
+# in every report. There is no third kind.
 LAYERS = (
     (
         "key permissions",
@@ -159,6 +164,13 @@ LAYERS = (
         "whether a server is open to callers from outside the gateway's own network"
         " (available_on_public_internet) and whether it is shown on the gateway's public page,"
         " neither of which gives anyone a tool",
+    ),
+    (
+        "changing lists",
+        NOT_READ,
+        "a grant that was there before the look and that the look missed because the gateway's"
+        " lists changed while they were read (they are read as the gateway serves them, page by"
+        " page, which is not a snapshot)",
     ),
     ("later", NOT_READ, "anything that is granted after the last look"),
 )
@@ -505,12 +517,15 @@ def _plan_server(server, live_servers, refusals, report):
         )
         differs += other
     if _plain(live.get("issuer")) is not None:
-        # With an issuer set, the gateway takes the address it gets a token from out of what that
-        # issuer publishes. Its list of servers goes on showing the address it was given.
+        # With an issuer set for a server, the gateway takes the address it gets a token from out
+        # of what that issuer publishes, and its list of servers goes on showing the address it was
+        # given. The list shows an issuer the gateway found by itself in the same field, and that
+        # one changes nothing. Which of the two it is, the list does not say.
         refusals.append(
-            "the server %s has an issuer set (issuer): the gateway then gets its token where that"
-            " issuer says and not at token_url, so the token address that is compared here is not"
-            " the one it uses" % name
+            "the server %s is there with an issuer (issuer), and the gateway's list does not say"
+            " whether it was set for the server or found by the gateway: one that was set displaces"
+            " token_url, so the token address the gateway uses cannot be established here"
+            % name
         )
         differs.append("issuer")
     silent = [key for key in COMPARED if key not in live and key not in unsaid]
@@ -838,12 +853,13 @@ def _read(others, kind, what, refusals):
     return found, len(listed)
 
 
-# Why a server that one of these is permitted counts as given to someone the declaration does not
-# name, whoever is in it now.
+# Why a server that one of these mentions is refused, whoever is in it now. What is established is
+# the mention: names are compared without regard to case, and what another record narrows away is
+# not worked out.
 GETS = {
     "organisation": "the gateway gives an organisation's servers to each of its keys that has none"
     " of its own, whether the declaration names the key or not",
-    "team": "its keys and its people would get it",
+    "team": "a team's servers go to its keys and its people, and a declaration names keys only",
 }
 
 
@@ -857,7 +873,7 @@ UNREAD_VALUE = (
 
 def _plan_others(declared, reach, others, named, refusals, report):
     """A refusal for each organisation and team, and each key the declaration does not grant a
-    server, that would reach that server otherwise than as declared.
+    server, that mentions that server otherwise than as declared.
 
     ``reach`` has, by the name of each declared server, the ids and names it is known by and the id
     of its access group when the group is there. ``named`` has what the gateway said of each key
@@ -881,8 +897,9 @@ def _plan_others(declared, reach, others, named, refusals, report):
             if kind == "team" and value == ALL_SERVERS:
                 _refuse(
                     refusals,
-                    "%s is permitted every MCP server (%s in its own permissions): its keys and its"
-                    " people would get every declared server" % (who, value),
+                    "%s mentions every MCP server (%s in its own permissions): in a team's list of"
+                    " servers the gateway reads that value as every server it has"
+                    % (who, value),
                 )
             elif value:
                 _refuse(refusals, UNREAD_VALUE % (who, value))
@@ -892,7 +909,7 @@ def _plan_others(declared, reach, others, named, refusals, report):
                 by = _reached_by(permission, known, toolsets, who, refusals)
                 if by:
                     refusals.append(
-                        "%s is permitted the server %s by its own permissions (%s): %s"
+                        "%s mentions the server %s in its own permissions (%s): %s"
                         % (who, name, ", ".join(by), GETS[kind])
                     )
                 if group_id is not None and group_id in groups:
@@ -923,13 +940,13 @@ def _plan_others(declared, reach, others, named, refusals, report):
             by = _reached_by(permission, known, toolsets, who, refusals)
             if by and granted:
                 report.append(
-                    "%s is permitted the server %s by its own permissions too (%s), not only through"
-                    " the access group: taking the group away does not take that away"
+                    "%s mentions the server %s in its own permissions too (%s), beside the access"
+                    " group: taking the group away does not take that away"
                     % (who, name, ", ".join(by))
                 )
             elif by:
                 refusals.append(
-                    "%s is permitted the server %s by its own permissions (%s), and the declaration"
+                    "%s mentions the server %s in its own permissions (%s), and the declaration"
                     " does not grant it the server" % (who, name, ", ".join(by))
                 )
             if group_id is not None and group_id in groups and not granted:
@@ -940,7 +957,7 @@ def _plan_others(declared, reach, others, named, refusals, report):
                 )
     looked = "looked at: %d organisations, %d teams and %d keys" % tuple(counted)
     if len(refusals) == before:
-        looked += "; none of them reaches a declared server but as declared"
+        looked += "; none of them mentions a declared server but as declared"
     report.append(looked)
 
 

@@ -97,6 +97,11 @@ THEIRS = {
     "mcp_access_groups": [],
     "allow_all_keys": False,
 }
+# What a gateway shows of a server it was given a token address for, after it looked at what the
+# server publishes and found an issuer there (``state.keeps = dict(DISCOVERED)``). It goes on using
+# the token address it was given. Its list shows the issuer it found in the field that also holds an
+# issuer someone set, and does not say which of the two it is.
+DISCOVERED = {"issuer": "https://tools.example.com"}
 # What the gateway gives back for every access group, whatever it was added with.
 GROUP_SHAPE = {
     "description": None,
@@ -764,6 +769,7 @@ def kit():
         GROUP=GROUP,
         VALUES=VALUES,
         DENIED=DENIED,
+        DISCOVERED=DISCOVERED,
         ALL_SERVERS=ALL_SERVERS,
         THEIRS=THEIRS,
         EVERYONE=EVERYONE,

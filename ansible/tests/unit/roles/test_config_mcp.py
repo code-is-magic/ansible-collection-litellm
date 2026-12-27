@@ -81,9 +81,9 @@ def given(kit, url, **changed):
     return {name: value for name, value in variables.items() if value is not None}
 
 
-def play(tmp_path, kit, variables, *arguments):
+def play(tmp_path, kit, variables, *arguments, playbook=PLAYBOOK):
     """Run the role. Whether the play went well, and what it printed on one line: never a value."""
-    (tmp_path / "play.yml").write_text(PLAYBOOK)
+    (tmp_path / "play.yml").write_text(playbook)
     (tmp_path / "given.json").write_text(json.dumps(variables))
     env = dict(
         os.environ,
@@ -147,7 +147,11 @@ def test_keeps_values_out_of_sight_every_task_that_touches_a_value_is_no_log():
     for task in later:
         assert "no_log" not in task
         mentioned = set(re.findall(r"config_mcp_[a-z_]+", json.dumps(task)))
-        assert mentioned == {"config_mcp_registered"}, task["name"]
+        # Beside what the hidden task registered, only the role's own fixed line of what is not
+        # looked at, which the first of the two prints when the module gave no report.
+        assert mentioned - {"config_mcp_not_looked_at"} == {"config_mcp_registered"}, (
+            task["name"]
+        )
 
 
 def test_keeps_values_out_of_sight_the_roles_arguments_mark_each_value_and_none_has_a_default():
@@ -348,9 +352,59 @@ def test_keeps_values_out_of_sight_nothing_the_play_prints_holds_a_value_at_any_
         ),
         (
             "that every report ends with what is not looked at, a failed one too",
-            "Every report ends with a line that begins `not looked at` and names each of these."
-            " That goes for a look (`--check`) and for a run that failed, also one that failed"
-            " before it had read anything.",
+            "Every report the module makes ends with a line that begins `not looked at` and names"
+            " each of these. That goes for a look (`--check`) and for a run that failed, also one"
+            " that failed before it had read anything.",
+        ),
+        (
+            "what happens when the module gives no report",
+            "When the module gives no report at all, because it refused its arguments, the role"
+            " prints that line itself.",
+        ),
+        (
+            "that a play that stops on the role's own check prints no such line",
+            "A play that stops earlier still, on the role's own check of its arguments, prints no"
+            " report and no such line.",
+        ),
+        (
+            "that the look is a read of lists and no snapshot",
+            "That is a read of lists, page by page, and not a snapshot.",
+        ),
+        (
+            "that the look does not prove a list whole",
+            "So the look does not prove that it read a list whole.",
+        ),
+        (
+            "that a grant can be missed and then made to work",
+            "A grant that was there before the look can be missed, and the additions then make it"
+            " work.",
+        ),
+        (
+            "the one way in which it changes a key",
+            "It changes a key in one way only: adding the group makes the gateway",
+        ),
+        (
+            "what the next apply does after one that stopped halfway",
+            "the next one goes on with the additions, as long as what is there is still what the"
+            " role would have added.",
+        ),
+        (
+            "which refusals come before any request that writes",
+            "A refusal that the look before the first addition finds is decided before any request"
+            " that writes",
+        ),
+        (
+            "that a later refusal takes nothing back",
+            "A refusal that is found later takes nothing back",
+        ),
+        (
+            "what a refusal establishes",
+            "What a refusal establishes is that a record mentions the server, or holds a value for"
+            " every server.",
+        ),
+        (
+            "that the role sets no issuer and the gateway may find one",
+            "The role does not configure an issuer; the gateway may discover one.",
         ),
         (
             "that an organisation that names the server is refused",
@@ -460,7 +514,7 @@ def test_reached_only_as_declared_a_team_that_would_reach_the_server_stops_the_p
     went_well, printed = play(tmp_path, kit, given(kit, stand_in.url))
     assert not went_well
     assert (
-        "the team ops is permitted every MCP server (all-proxy-mcpservers in its own permissions)"
+        "the team ops mentions every MCP server (all-proxy-mcpservers in its own permissions)"
         in printed
     )
     assert "Refused, and nothing was added" in printed
@@ -510,7 +564,7 @@ def test_reached_only_as_declared_an_organisation_that_would_reach_the_server_st
     went_well, printed = play(tmp_path, kit, given(kit, stand_in.url))
     assert not went_well
     assert (
-        "the organisation acme is permitted the server example_tools by its own permissions"
+        "the organisation acme mentions the server example_tools in its own permissions"
         " (mcp_servers)" in printed
     )
     assert "Refused, and nothing was added" in printed
@@ -533,9 +587,9 @@ def test_keeps_values_out_of_sight_no_id_of_a_key_is_printed_at_any_verbosity(
         assert its_id not in printed
         assert (
             "a key without a name (no. 1 of the 1 keys without a name, in the order the gateway"
-            " lists its keys) is permitted the server example_tools" in printed
+            " lists its keys) mentions the server example_tools" in printed
         )
-        assert "the team [hidden] is permitted the server example_tools" in printed
+        assert "the team [hidden] mentions the server example_tools" in printed
     assert state.writes() == []
 
 
@@ -546,3 +600,32 @@ def test_documents_every_way_to_a_server_with_whether_the_role_reads_it():
     # The line every report ends with is in the README as a report prints it.
     assert mcp_plan.NOT_LOOKED_AT in readme()
     assert readme().count(mcp_plan.NOT_LOOKED_AT) == 2
+
+
+UNCHECKED = PLAYBOOK + "        rolespec_validate: false\n"
+
+
+def test_reached_only_as_declared_a_module_that_gives_no_report_leaves_the_line_to_the_role(
+    stand_in, kit, tmp_path
+):
+    # The module refuses its arguments before it has a report to end: a declaration with a field
+    # missing, in a play that turned the role's own check of its arguments off. The role then says
+    # what is not looked at in the module's place.
+    variables = given(kit, stand_in.url)
+    del variables["config_mcp_servers"][0]["control_keys"]
+    went_well, printed = play(tmp_path, kit, variables, playbook=UNCHECKED)
+    assert not went_well
+    assert stand_in.state.calls == []
+    assert "The module gave no report." in printed
+    for part in mcp_plan.NOT_LOOKED_AT.split(";"):
+        assert part in printed
+    assert "control_keys" in printed
+
+
+def test_reached_only_as_declared_the_line_the_role_says_itself_is_the_modules_word_for_word():
+    with open(os.path.join(ROLE, "vars", "main.yml"), encoding="utf-8") as stream:
+        own = yaml.safe_load(stream)
+    assert own == {"__config_mcp_not_looked_at": mcp_plan.NOT_LOOKED_AT}
+    report = [task for task in tasks() if "ansible.builtin.debug" in task]
+    assert len(report) == 1
+    assert "__config_mcp_not_looked_at" in report[0]["ansible.builtin.debug"]["msg"]

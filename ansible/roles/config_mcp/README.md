@@ -10,15 +10,21 @@ proves that the grant works. It is built for a gateway that other tooling also m
 - **Looks before it changes.** With `--check` it sends no request that writes, and reports what an
   apply would add.
 - **Additive only.** An apply can add a server and add an access group. It never changes or deletes
-  a server, a group or a key. When something is there and is not what the role would have added, it
+  a server or a group. It changes a key in one way only: adding the group makes the gateway
+  [add the group's id to each named key's own list of groups](#the-one-thing-it-changes-on-an-existing-record).
+  When something is there and is not what the role would have added, it
   [refuses and says why](#when-it-refuses).
-- **Looks at who else would reach a server.** Before it adds anything it reads every
-  organisation, every team and every key, and refuses when one that was not declared would reach
-  a declared server. Every report ends with [what it does not look at](#every-way-to-a-server).
+- **Looks for who else is given a server.** Before it adds anything it reads the gateway's lists
+  of organisations, teams and keys, as its admin API serves them, and refuses when a record that
+  was not declared mentions a declared server. **That is a read of lists, page by page, and not a
+  snapshot.** It can [miss what changes while it reads](#lists-that-change-while-they-are-read),
+  so it must [not run beside another writer](#not-at-the-same-time-as-another-writer). Every
+  report ends with [what it does not look at](#every-way-to-a-server).
 - **Proves the grant.** After an apply, each key that is granted a server must list that server's
   tools, and each control key must be refused them for lack of access.
 - **Safe to run again.** A second apply reports no change. If an apply stopped halfway, the next
-  one completes it.
+  one goes on with the additions, as long as what is there is still what the role would have
+  added. Otherwise it refuses and says why.
 
 ## Who else reaches a server
 
@@ -31,11 +37,17 @@ where it stops.
 LiteLLM v1.112.2 lets a caller reach an MCP server in the ways below, as read from its source. For
 each of them one of two things holds, and a test fails when a way has neither:
 
-- **read:** the role reads it whole before the first request that writes and again after the
-  last, and refuses when it gives a declared server to anyone the declaration does not name;
-- **not looked at:** the role does not read it. Every report ends with a line that begins
-  `not looked at` and names each of these. That goes for a look (`--check`) and for a run that
-  failed, also one that failed before it had read anything.
+- **read:** the role reads it as the gateway's admin API serves it, before the first request
+  that writes and again after the last, and refuses when a record of it mentions a declared
+  server for anyone the declaration does not name. The lists of keys and of teams come page by
+  page. That is not a snapshot and proves no list whole: what it can miss is itself in the table,
+  as not looked at;
+- **not looked at:** the role does not read it. Every report the module makes ends with a line
+  that begins `not looked at` and names each of these. That goes for a look (`--check`) and for a
+  run that failed, also one that failed before it had read anything. When the module gives no
+  report at all, because it refused its arguments, the role prints that line itself. A play that
+  stops earlier still, on the role's own check of its arguments, prints no report and no such
+  line.
 
 | Way to a server | The role | What follows |
 | --- | --- | --- |
@@ -57,13 +69,15 @@ each of them one of two things holds, and a test fails when a way has neither:
 | the master key and whoever has an admin role, whom the gateway lets reach every server unless their key is of a team or is narrowed by permissions of its own | not looked at | The gateway's list of keys does not say which keys are an admin's. |
 | a server that a user submitted for review, which that user may reach and the list of servers may not show (no server this collection adds has a submitter) | not looked at | The gateway's list of servers does not say who submitted one. |
 | whether a server is open to callers from outside the gateway's own network (available_on_public_internet) and whether it is shown on the gateway's public page, neither of which gives anyone a tool | not looked at | Neither is a grant. The role does not send or compare the first, so a server it adds has the gateway's default: open. |
+| a grant that was there before the look and that the look missed because the gateway's lists changed while they were read (they are read as the gateway serves them, page by page, which is not a snapshot) | not looked at | Reading by pages cannot rule it out. See [below](#lists-that-change-while-they-are-read), and do not run the role beside another writer. |
 | anything that is granted after the last look | not looked at | The look and the additions are not one step. See [below](#after-the-look). |
 
 ### What the look reads
 
-Before the first request that writes, the role reads every organisation, every team and every key
-of the gateway, each with the permissions it has of its own. It reads with `GET` only. It refuses,
-and adds nothing, when it finds:
+Before the first request that writes, the role reads the gateway's lists of organisations, of
+teams and of keys, each record with the permissions it has of its own. It reads with `GET` only,
+and it reads what the admin API serves to the key it was given. It refuses, and adds nothing, when
+it finds:
 
 - An organisation, a team or a key whose own permissions name the server, by its id, its name or
   its alias: in `mcp_servers`, in `mcp_tool_permissions` or through a toolset. A key the
@@ -83,11 +97,21 @@ the key's value. To find such a key, list the gateway's keys in its admin UI or 
 says which setting or which group to look for on it. Give the key an alias, and the next run names
 it.
 
-**It refuses more than the gateway grants.** The gateway narrows what one record permits by what
-another does. A key that names servers, in a team that names servers, gets what the two share. An
-organisation's list caps both. The role does not work that out: a record that names a declared
-server is refused, though another record may narrow it away. Names are compared without regard to
-case, where the gateway compares them exactly. Both err towards a refusal.
+**It refuses more than the gateway grants.** What a refusal establishes is that a record
+mentions the server, or holds a value for every server. It does not establish that the gateway
+would let that record through:
+
+- The gateway narrows what one record permits by what another does. A key that names servers, in
+  a team that names servers, gets what the two share. An organisation's list caps both. The role
+  does not work that out: a record that names a declared server is refused, though another record
+  may narrow it away.
+- Names are compared without regard to case, where the gateway compares them exactly.
+- A record that holds the gateway's value for no server at all (`no-mcp-servers`) beside the
+  server's name is refused like any other that names it.
+- A value for every server is refused wherever it is found. The gateway is seen to read one of
+  the two, in a team's list of servers.
+
+Each errs towards a refusal.
 
 **An organisation that names a declared server is always refused.** The gateway gives an
 organisation's servers to each of its keys that has no servers of its own, of its team's or
@@ -117,10 +141,13 @@ again.
 **What reading by pages cannot prove.** When a record is taken away and another is added between
 two pages, so that the number stays what it was, a record can move from a page not yet read to one
 already read. Every page is then full, no record comes twice, the number is exact, and that one
-record was never seen. Nothing a reader of pages can do rules this out. Two things limit it. The
-look after the additions reads every list again, and fails the run on what it finds. And the role
-is [not for a gateway whose keys are being changed](#not-at-the-same-time-as-another-writer) while
-it runs.
+record was never seen. Nothing a reader of pages can do rules this out. **So the look does not
+prove that it read a list whole.** A grant that was there before the look can be missed, and the
+additions then make it work. Every report says so in its last line, among what is not looked at.
+Two things limit it. The look after the additions reads every list again, and fails the run on
+what it finds; by then the additions are made. And the role is
+[not for a gateway whose keys are being changed](#not-at-the-same-time-as-another-writer) while it
+runs.
 
 The organisations come in one answer. So do the servers, the access groups and the toolsets.
 
@@ -128,8 +155,8 @@ The organisations come in one answer. So do the servers, the access groups and t
 
 The look and the additions are not one step, and the gateway offers no way to make them one. So
 the role looks again after its additions, and fails the run when it finds something then that it
-did not find before. By then the server and its group are added; the failure names what reaches
-the server, for you to take away.
+did not find before. By then the server and its group are added; the failure names the record
+that mentions the server, for you to take away.
 
 A look that does not get to its end says so. The report then holds a line that begins
 `LOOK NOT FINISHED` and says which look it was: the one before anything was added, one after an
@@ -253,9 +280,9 @@ and statuses only. A look at a gateway that lacks the server:
 server example_tools: not there; an apply adds it
 access group mcp-example_tools: not there; an apply adds it, with the server example_tools and the keys agent-one
 key agent-one: an apply adds the access group mcp-example_tools to this key's own list of groups; nothing else on the key changes
-looked at: 0 organisations, 0 teams and 3 keys; none of them reaches a declared server but as declared
+looked at: 0 organisations, 0 teams and 3 keys; none of them mentions a declared server but as declared
 Only looked (check mode): no request that writes was sent, and no grant was proved.
-not looked at: a user's own record, which gives servers to a user who comes without a key (to that user's keys it only narrows); the session keys the gateway makes for a user who is signed in to its admin UI, which its list of keys leaves out; the record of an end user a request names, which only narrows; an agent's record and its access groups, which narrow what a key that is bound to the agent reaches, and an agent the gateway manages itself; the master key and whoever has an admin role, whom the gateway lets reach every server unless their key is of a team or is narrowed by permissions of its own; a server that a user submitted for review, which that user may reach and the list of servers may not show (no server this collection adds has a submitter); whether a server is open to callers from outside the gateway's own network (available_on_public_internet) and whether it is shown on the gateway's public page, neither of which gives anyone a tool; anything that is granted after the last look
+not looked at: a user's own record, which gives servers to a user who comes without a key (to that user's keys it only narrows); the session keys the gateway makes for a user who is signed in to its admin UI, which its list of keys leaves out; the record of an end user a request names, which only narrows; an agent's record and its access groups, which narrow what a key that is bound to the agent reaches, and an agent the gateway manages itself; the master key and whoever has an admin role, whom the gateway lets reach every server unless their key is of a team or is narrowed by permissions of its own; a server that a user submitted for review, which that user may reach and the list of servers may not show (no server this collection adds has a submitter); whether a server is open to callers from outside the gateway's own network (available_on_public_internet) and whether it is shown on the gateway's public page, neither of which gives anyone a tool; a grant that was there before the look and that the look missed because the gateway's lists changed while they were read (they are read as the gateway serves them, page by page, which is not a snapshot); anything that is granted after the last look
 ```
 
 The apply:
@@ -266,10 +293,10 @@ key agent-one: the access group mcp-example_tools was added to this key's own li
 server example_tools: there as declared
 access group mcp-example_tools: there as declared, with the server example_tools and the keys agent-one
 key agent-one: has the access group mcp-example_tools in its own list of groups
-looked at: 0 organisations, 0 teams and 3 keys; none of them reaches a declared server but as declared
+looked at: 0 organisations, 0 teams and 3 keys; none of them mentions a declared server but as declared
 key agent-one lists 2 tools of example_tools: example_tools-get_thing, example_tools-list_things
 control key agent-two is refused example_tools for lack of access (HTTP 200, MCP error -32600)
-not looked at: a user's own record, which gives servers to a user who comes without a key (to that user's keys it only narrows); the session keys the gateway makes for a user who is signed in to its admin UI, which its list of keys leaves out; the record of an end user a request names, which only narrows; an agent's record and its access groups, which narrow what a key that is bound to the agent reaches, and an agent the gateway manages itself; the master key and whoever has an admin role, whom the gateway lets reach every server unless their key is of a team or is narrowed by permissions of its own; a server that a user submitted for review, which that user may reach and the list of servers may not show (no server this collection adds has a submitter); whether a server is open to callers from outside the gateway's own network (available_on_public_internet) and whether it is shown on the gateway's public page, neither of which gives anyone a tool; anything that is granted after the last look
+not looked at: a user's own record, which gives servers to a user who comes without a key (to that user's keys it only narrows); the session keys the gateway makes for a user who is signed in to its admin UI, which its list of keys leaves out; the record of an end user a request names, which only narrows; an agent's record and its access groups, which narrow what a key that is bound to the agent reaches, and an agent the gateway manages itself; the master key and whoever has an admin role, whom the gateway lets reach every server unless their key is of a team or is narrowed by permissions of its own; a server that a user submitted for review, which that user may reach and the list of servers may not show (no server this collection adds has a submitter); whether a server is open to callers from outside the gateway's own network (available_on_public_internet) and whether it is shown on the gateway's public page, neither of which gives anyone a tool; a grant that was there before the look and that the look missed because the gateway's lists changed while they were read (they are read as the gateway serves them, page by page, which is not a snapshot); anything that is granted after the last look
 ```
 
 A second apply prints the last seven lines and reports no change. A line that begins `REFUSED:` or
@@ -292,8 +319,13 @@ A request the gateway refuses outright (HTTP 4xx) was not carried out, and is re
 
 ## When it refuses
 
-Every refusal is decided from what the gateway lists, before any request that writes. One refusal
-for one server means that nothing is added for any server.
+A refusal that the look before the first addition finds is decided before any request that
+writes, and one such refusal for one server means that nothing is added for any server. That is
+the case for every row below when the gateway does not change while the role runs.
+
+A refusal that is found later takes nothing back: after an addition, when the gateway does not
+have what was added as it was declared, or by the look after the additions. The failure then says
+what this run added (`Added before that:`), and that it is still there.
 
 | It refuses when | Why |
 | --- | --- |
@@ -301,13 +333,13 @@ for one server means that nothing is added for any server.
 | `allow_all_keys` is true for the server, or the gateway does not say | Every key would get it, whatever was declared. |
 | the access group exists with other members or other contents | It would have to change it. This is also what happens [after a key is rotated](#after-a-key-is-rotated). |
 | another access group holds the server | That group's keys would get it too. A name that differs by case alone counts as the same name. |
-| an organisation, a team, or a key that is not granted the server, would reach it by its own permissions | See [who else reaches a server](#who-else-reaches-a-server). The report names the organisation, the team or the key, and the setting. |
+| an organisation, a team, or a key that is not granted the server, mentions it in its own permissions | See [who else reaches a server](#who-else-reaches-a-server). The report names the organisation, the team or the key, and the setting. |
 | an organisation, a team, or a key that is not granted the server, has the server's access group in its own list | The key's own list is what the gateway reads, whatever the group's list of keys says. |
 | the gateway does not show the permissions or the own list of groups of an organisation, a team or a key | It cannot be seen not to reach the server. Silence is not taken as "nothing". |
 | a record, its permissions, a list of names in them or a toolset is not of the kind it has to be | It cannot be read, and is not taken for "no permission". The report names the record and the field. |
 | a key the gateway has is not in the gateway's list of keys | The list is not whole, as it is not when the role is given a key that is not an admin's. |
 | the server is there with a setting this collection never sets | It is not the server that was declared: `command`, `args`, `env`, `spec_path`, `extra_headers`, `oauth_passthrough`, `delegate_auth_to_upstream`, `is_byok`, `token_exchange_endpoint` or `teams` is set. |
-| the server is there with an `issuer` set | The gateway then gets its token where that issuer says, and not at the token address that is compared. See [below](#the-token-address-that-counts). |
+| the server is there with an `issuer` | The gateway's list does not say whether it was set for the server or found by the gateway. One that was set displaces the token address that is compared. See [below](#the-token-address-that-counts). |
 | the gateway does not give back a setting that decides where the server points or who may reach it | Silence is not taken as "unchanged". For a server: its address, transport, kind of credential and own access groups, `allow_all_keys`, and the token address when a credential is declared. For a group: the servers it holds and the keys and teams it is given to. The report names the setting. |
 | a named key does not exist | LiteLLM adds a group that names a missing key and says nothing; the group would then grant nothing. |
 | a value belongs to a key of another name | The wrong key would be granted the server. |
@@ -329,11 +361,18 @@ own credentials, which is all this role sets. The report says when one of the tw
 ### The token address that counts
 
 The token address that counts is the one the gateway really asks for a token. The role compares
-the one the gateway was given (`token_url`). The gateway uses that address, **unless the server
-has an `issuer` set.** Then it takes the address from what that issuer publishes, and its list of
-servers goes on showing the address it was given. The role has no way to see the address that is
-used then, so **a server that is there with an `issuer` is refused**, and the report says why. A
-server this role adds has no issuer.
+the one the gateway was given (`token_url`). The gateway uses that address, **unless an `issuer`
+was set for the server.** Then it takes the address from what that issuer publishes, and its list
+of servers goes on showing the address it was given.
+
+The gateway can also find an issuer by itself, from what the server publishes. It shows that one
+in the same field, goes on using the address it was given, and its list does not say which of the
+two an issuer is. So the role cannot establish the address that is used, and **a server that is
+there with an `issuer` is refused**, set or found; the report says why.
+
+The role does not configure an issuer; the gateway may discover one. When it does for a server
+the role has just added, the run stops after that addition, says what it added, and adds no group.
+The role cannot be used for such a server.
 
 ## The address an agent uses
 

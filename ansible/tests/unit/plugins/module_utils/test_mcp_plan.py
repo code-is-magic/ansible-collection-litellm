@@ -194,7 +194,7 @@ def test_looks_before_it_changes_what_is_missing_is_reported_as_what_an_apply_ad
         " and the keys agent-one",
         "key agent-one: an apply adds the access group mcp-example_tools to this key's own list of"
         " groups; nothing else on the key changes",
-        "looked at: 0 organisations, 0 teams and 3 keys; none of them reaches a declared server"
+        "looked at: 0 organisations, 0 teams and 3 keys; none of them mentions a declared server"
         " but as declared",
     ]
 
@@ -527,7 +527,7 @@ def test_safe_to_run_again_what_is_there_as_declared_is_left_alone(kit):
         "server example_tools: there as declared",
         "access group mcp-example_tools: there as declared, with the server example_tools and the keys agent-one",
         "key agent-one: has the access group mcp-example_tools in its own list of groups",
-        "looked at: 0 organisations, 0 teams and 3 keys; none of them reaches a declared server"
+        "looked at: 0 organisations, 0 teams and 3 keys; none of them mentions a declared server"
         " but as declared",
     ]
 
@@ -742,7 +742,7 @@ def test_reached_only_as_declared_a_permission_left_over_from_an_earlier_server_
     state.permit(state.keys[kit.TOKENS["agent-three"]], mcp_servers=["example_tools"])
     plan = planned(state, kit)
     assert plan["refusals"] == [
-        "the key agent-three is permitted the server example_tools by its own permissions"
+        "the key agent-three mentions the server example_tools in its own permissions"
         " (mcp_servers), and the declaration does not grant it the server"
     ]
     assert flags(plan) == (False, False, False)
@@ -759,7 +759,7 @@ def test_reached_only_as_declared_a_permission_names_a_server_by_its_id_its_name
     state.permit(state.team("ops"), mcp_servers=[entry])
     refused = " | ".join(planned(state, kit)["refusals"])
     assert (
-        "the team ops is permitted the server example_tools by its own permissions (mcp_servers)"
+        "the team ops mentions the server example_tools in its own permissions (mcp_servers)"
         in refused
     )
 
@@ -787,8 +787,9 @@ def test_reached_only_as_declared_the_toolsets_are_asked_for_only_when_one_is_na
     assert planned(state, kit)["refusals"] == []
     state.toolsets[0]["tools"].append({"server_id": "Example_Tools", "tool_name": "y"})
     assert planned(state, kit)["refusals"] == [
-        "the team ops is permitted the server example_tools by its own permissions (the toolset"
-        " handy): its keys and its people would get it"
+        "the team ops mentions the server example_tools in its own permissions (the toolset"
+        " handy): a team's servers go to its keys and its people, and a declaration names"
+        " keys only"
     ]
 
 
@@ -893,20 +894,28 @@ def test_additive_only_the_settings_a_gateway_gives_back_unset_or_fills_in_itsel
     )
 
 
-def test_additive_only_a_server_with_an_issuer_set_is_refused_and_the_report_says_why(kit):
-    # The gateway shows the token address it was given. With an issuer set it does not use it.
+@pytest.mark.parametrize("issuer", ["https://issuer.example.com", "found"])
+def test_additive_only_a_server_with_an_issuer_set_is_refused_and_the_report_says_why(
+    kit, issuer
+):
+    # The gateway shows the token address it was given. With an issuer set for the server it does
+    # not use it. An issuer the gateway found by itself is shown in the same field, and changes
+    # nothing. The list does not say which it is, so either is refused, in words that say so.
     state = kit.State()
     state.register()
-    state.servers[1]["issuer"] = "https://issuer.example.com"
+    state.servers[1].update(
+        dict(kit.DISCOVERED) if issuer == "found" else {"issuer": issuer}
+    )
     plan = planned(state, kit)
     assert plan["refusals"] == [
-        "the server example_tools has an issuer set (issuer): the gateway then gets its token where"
-        " that issuer says and not at token_url, so the token address that is compared here is not"
-        " the one it uses"
+        "the server example_tools is there with an issuer (issuer), and the gateway's list does not"
+        " say whether it was set for the server or found by the gateway: one that was set displaces"
+        " token_url, so the token address the gateway uses cannot be established here"
     ]
     assert "server example_tools: there, not as declared" in plan["report"]
     assert flags(plan) == (False, False, False)
     assert "issuer.example.com" not in json.dumps(plan)
+    assert kit.DISCOVERED["issuer"] not in json.dumps(plan)
     # Nothing set for it is no issuer.
     for unset in (None, ""):
         state.servers[1]["issuer"] = unset
@@ -917,7 +926,7 @@ def test_additive_only_a_server_with_an_issuer_set_is_refused_and_the_report_say
 # to someone the declaration does not name, and what the refusal says.
 def _key_permissions(state, kit):
     state.permit(state.keys[kit.TOKENS["agent-three"]], mcp_servers=[kit.NAME])
-    return "the key agent-three is permitted the server example_tools by its own permissions"
+    return "the key agent-three mentions the server example_tools in its own permissions"
 
 
 def _key_groups(state, kit):
@@ -930,7 +939,7 @@ def _key_groups(state, kit):
 
 def _team_permissions(state, kit):
     state.permit(state.team("ops"), mcp_tool_permissions={kit.NAME: ["get_thing"]})
-    return "the team ops is permitted the server example_tools by its own permissions"
+    return "the team ops mentions the server example_tools in its own permissions"
 
 
 def _team_groups(state, kit):
@@ -941,7 +950,7 @@ def _team_groups(state, kit):
 
 def _organisation_permissions(state, kit):
     state.permit(state.organisation("acme"), mcp_servers=[kit.NAME])
-    return "the organisation acme is permitted the server example_tools by its own permissions"
+    return "the organisation acme mentions the server example_tools in its own permissions"
 
 
 def _every_server(state, kit):
@@ -958,7 +967,7 @@ def _toolsets(state, kit):
         }
     )
     state.permit(state.organisation("acme"), mcp_toolsets=["id-of-handy"])
-    return "by its own permissions (the toolset handy)"
+    return "in its own permissions (the toolset handy)"
 
 
 def _other_groups(state, kit):
@@ -1007,6 +1016,7 @@ EVERY_WAY = set(READ_IS_SHOWN_BY) | {
     "admins",
     "submitters",
     "public page",
+    "changing lists",
     "later",
 }
 
@@ -1063,7 +1073,7 @@ def test_reached_only_as_declared_a_way_that_is_neither_read_nor_said_fails_the_
 
 
 ORGANISATION = (
-    "the organisation acme is permitted the server example_tools by its own permissions (%s): the"
+    "the organisation acme mentions the server example_tools in its own permissions (%s): the"
     " gateway gives an organisation's servers to each of its keys that has none of its own, whether"
     " the declaration names the key or not"
 )
@@ -1124,7 +1134,7 @@ def test_reached_only_as_declared_an_organisation_is_refused_whoever_is_in_it(ki
     state.permit(third, mcp_servers=["example_tools"])
     assert state.reaches(kit.TOKENS["agent-three"], "example_tools") is False
     assert (
-        "the key agent-three is permitted the server example_tools by its own permissions"
+        "the key agent-three mentions the server example_tools in its own permissions"
         " (mcp_servers), and the declaration does not grant it the server"
         in planned(state, kit)["refusals"]
     )
@@ -1139,7 +1149,7 @@ def test_reached_only_as_declared_an_organisation_is_read_like_a_team(kit):
     plan = planned(state, kit)
     assert plan["refusals"] == []
     assert (
-        "looked at: 2 organisations, 0 teams and 3 keys; none of them reaches a declared server"
+        "looked at: 2 organisations, 0 teams and 3 keys; none of them mentions a declared server"
         " but as declared" in plan["report"]
     )
     # Without a name it is called by its id, which is not made from any value.
@@ -1188,8 +1198,9 @@ def test_reached_only_as_declared_each_value_for_every_server_is_refused_whereve
     plan = planned(state, kit)
     if (kind, value) == ("team", "all-proxy-mcpservers"):
         said = (
-            "the team ops is permitted every MCP server (all-proxy-mcpservers in its own"
-            " permissions): its keys and its people would get every declared server"
+            "the team ops mentions every MCP server (all-proxy-mcpservers in its own"
+            " permissions): in a team's list of servers the gateway reads that value as every"
+            " server it has"
         )
     else:
         said = (
@@ -1313,7 +1324,7 @@ def test_reached_only_as_declared_a_field_of_the_wrong_kind_is_a_refusal_that_na
     # It names the record and the field, and nothing is added.
     assert plan["refusals"] == [said % who]
     assert flags(plan) == (False, False, False)
-    assert "none of them reaches" not in " ".join(plan["report"])
+    assert "none of them mentions" not in " ".join(plan["report"])
 
 
 @pytest.mark.parametrize("kind", ["organisation", "team", "key"])
@@ -1500,7 +1511,7 @@ def test_keeps_values_out_of_sight_a_key_without_a_name_is_called_by_its_place_n
     ]
     assert plan["refusals"] == [
         "a key without a name (no. %d of the 3 keys without a name, in the order the gateway lists"
-        " its keys) is permitted the server example_tools by its own permissions (%s), and the"
+        " its keys) mentions the server example_tools in its own permissions (%s), and the"
         " declaration does not grant it the server" % (number, by)
         for number, by in zip(place, ("mcp_servers", "mcp_tool_permissions"))
     ]

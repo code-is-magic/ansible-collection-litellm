@@ -14,25 +14,29 @@ version_added: "0.1.0"
 description:
   - Adds each declared MCP server to a LiteLLM gateway, and one access group per server that holds
     that server and the keys it is granted to.
-  - Additive only. It never changes or deletes a server, an access group or a key. What the gateway
-    already has must be exactly what this module would have added, or it refuses and adds nothing.
-  - The one change to an existing record is the gateway's own. Adding an access group that names a
-    key puts the new group's id in that key's own list of groups (C(access_group_ids)). Nothing
-    else on the key changes.
-  - Before it adds anything it looks at what else would reach a declared server. It reads every
-    organisation, every team and every key with the permissions each has of its own, and refuses,
-    naming each one, when an organisation, a team or a key the declaration does not grant the
-    server would reach it. That is a permission that names the server (also one left over from an
-    earlier server of that name), a value that stands for every server, or the server's access
-    group in the own list of a team or of another key.
+  - Additive only. It never changes or deletes a server or an access group, and it changes a key
+    in one way only, which is the gateway's own. Adding an access group that names a key puts the
+    new group's id in that key's own list of groups (C(access_group_ids)). Nothing else on the key
+    changes. What the gateway already has must be exactly what this module would have added, or it
+    refuses.
+  - Before it adds anything it reads the gateway's lists of organisations, teams and keys, with
+    the permissions each has of its own, and refuses, naming each one, when an organisation, a
+    team or a key the declaration does not grant the server mentions it. That is a permission
+    that names the server (also one left over from an earlier server of that name), a value that
+    stands for every server, or the server's access group in the own list of a team or of another
+    key. A mention is what is established, not that the gateway would let the record through.
+  - The lists are read as the gateway's admin API serves them, page by page. That is not a
+    snapshot. A list that is seen to change while it is read stops the run, and one that changes
+    unseen can hide a record from the look. Do not run this beside another writer.
   - What the gateway gives is read as what it has to be. A field the look goes by that is missing
     or of another kind is a refusal that names the record and the field, never "no permission".
   - That look and the additions are not one step. What is granted between them is not seen before
     the additions, so the same look is made again after them, and the run fails on what it finds.
-  - Some of what reaches a server is not looked at. Every report ends with a line that begins
-    C(not looked at) and says what, also the report of a run that failed before it had read
-    anything. A report never says that nobody else reaches a server. The role's README lists every
-    way to a server and says for each whether it is read.
+    A refusal that is found after an addition takes nothing back, and says what was added.
+  - Some of what reaches a server is not looked at. Every report this module makes ends with a
+    line that begins C(not looked at) and says what, also the report of a run that failed before
+    it had read anything. A report never says that nobody else reaches a server. The role's README
+    lists every way to a server and says for each whether it is read.
   - O(master_key) must be the master key or the key of a proxy admin. To a lesser key the gateway
     lists only what that key may see, and no look is whole then.
   - After an apply it proves each grant. Every key a server is granted to must list the server's
@@ -48,7 +52,7 @@ attributes:
     support: full
     description:
       - In check mode only C(GET) requests are sent. The report says what an apply would add,
-        and who else would reach a declared server, as an apply's report does.
+        and which other record mentions a declared server, as an apply's report does.
         The proof of the grants is not run, since it asks with C(POST).
   diff_mode:
     support: none
@@ -552,9 +556,10 @@ class Run:
 
     def add(self, plan):
         """Add what the plan says is missing: each server, then its group once the server is there
-        as declared. Stopping in between leaves a server that no access group holds. Its group
-        gives it to no key then, but whatever else reaches a server of that name does: that is what
-        the look before the first addition refuses on, and the look after the last one finds."""
+        as declared. Stopping in between leaves a server whose group this run did not add. A
+        group that was there before, and whatever else mentions a server of that name, gives it
+        to its keys from that moment: the look before the first addition refuses on what it sees
+        of that, and the look after the last one finds the rest."""
         declared = {server["name"]: server for server in self.servers}
 
         def entry(now, name):
@@ -572,8 +577,10 @@ class Run:
                     self.result["report"] = self.notes + kept["report"]
                     self.result["refusals"] = kept["refusals"]
                     raise Stop(
-                        "The gateway does not have the server %s as it was declared after adding it, so its"
-                        " access group was not added and no key was given it by this run."
+                        "The gateway does not have the server %s as it was declared after adding it, so"
+                        " this run added no access group for it and put no group in any key's own"
+                        " list. What was there before may already give keys this server: an access"
+                        " group that holds its name does so from the moment the server is there"
                         % name,
                         AFTER,
                     )
@@ -653,7 +660,7 @@ class Run:
         if plan["refusals"] or not all(each["registered"] for each in plan["servers"]):
             raise Stop(
                 "After the apply the gateway does not have every server and access group as declared, or"
-                " something else reaches a declared server: %s"
+                " something else mentions a declared server: %s"
                 % ("; ".join(plan["refusals"]) or "see the report"),
                 AFTER,
             )
