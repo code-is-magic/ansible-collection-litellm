@@ -65,14 +65,28 @@ THEIRS = {
     "url": "https://other.example.com/mcp",
     "transport": "http",
     "auth_type": "none",
+    "mcp_access_groups": [],
     "allow_all_keys": False,
 }
-EVERYONE = {
-    "access_group_id": "id-of-everyone",
-    "access_group_name": "everyone",
-    "access_mcp_server_ids": ["other_tools"],
-    "assigned_key_ids": sorted(TOKENS.values()),
+# What the gateway gives back for every access group, whatever it was added with.
+GROUP_SHAPE = {
+    "description": None,
+    "access_model_names": [],
+    "access_mcp_server_ids": [],
+    "mcp_tool_permissions": None,
+    "access_agent_ids": [],
+    "access_skill_names": [],
+    "access_vector_store_ids": [],
+    "assigned_team_ids": [],
+    "assigned_key_ids": [],
 }
+EVERYONE = dict(
+    GROUP_SHAPE,
+    access_group_id="id-of-everyone",
+    access_group_name="everyone",
+    access_mcp_server_ids=["other_tools"],
+    assigned_key_ids=sorted(TOKENS.values()),
+)
 
 
 def declared(**changed):
@@ -161,12 +175,13 @@ class State:
             record.update(oauth2_flow="client_credentials", token_url=auth["token_url"])
         self.servers.append(record)
         self.groups.append(
-            {
-                "access_group_id": "id-of-%s" % group,
-                "access_group_name": group,
-                "access_mcp_server_ids": [server["name"]],
-                "assigned_key_ids": tokens,
-            }
+            dict(
+                copy.deepcopy(GROUP_SHAPE),
+                access_group_id="id-of-%s" % group,
+                access_group_name=group,
+                access_mcp_server_ids=[server["name"]],
+                assigned_key_ids=tokens,
+            )
         )
         for token in tokens:
             self.keys[token]["access_group_ids"].append("id-of-%s" % group)
@@ -277,7 +292,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         ]:
             return self.say(409, {"detail": "Access group already exists"})
         group = dict(
-            {"access_group_id": "id-of-%s" % body["access_group_name"]}, **body
+            copy.deepcopy(GROUP_SHAPE),
+            access_group_id="id-of-%s" % body["access_group_name"],
+            **body,
         )
         state.groups.append(group)
         if not state.one_sided:

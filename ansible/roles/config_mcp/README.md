@@ -145,16 +145,19 @@ for one server means that nothing is added for any server.
 | a server of that name exists with other settings | It would have to change it. The report names the settings that differ. |
 | `allow_all_keys` is true for the server, or the gateway does not say | Every key would get it, whatever was declared. |
 | the access group exists with other members or other contents | It would have to change it. This is also what happens [after a key is rotated](#after-a-key-is-rotated). |
-| another access group holds the server | That group's keys would get it too. |
+| another access group holds the server | That group's keys would get it too. A name that differs by case alone counts as the same name. |
+| the gateway does not give back a setting that decides where the server points or who may reach it | Silence is not taken as "unchanged". For a server: its address, transport, kind of credential and own access groups, `allow_all_keys`, and the token address when a credential is declared. For a group: the servers it holds and the keys and teams it is given to. The report names the setting. |
 | a named key does not exist | LiteLLM adds a group that names a missing key and says nothing; the group would then grant nothing. |
 | a value belongs to a key of another name | The wrong key would be granted the server. |
 | the group names a key, but the key's own list lacks the group | The grant is one-sided; see [another writer](#not-at-the-same-time-as-another-writer). |
 | more than one server carries the name | A group that holds the name holds them all. |
 
-A setting is compared when the gateway gives it back: the name, alias, address, transport, kind of
-credential, token address, static headers, allowed tools and the server's own access groups. The
-gateway does not give credentials back, so **a changed client id or secret is not detected**; to
-change one, remove the server by hand and run the role again.
+Compared are the name, alias, address, transport, kind of credential, token address, static
+headers, allowed tools and the server's own access groups. Of these the alias, the static headers
+and the allowed tools are compared when the gateway gives them back, and the report says when it
+did not; the others must be given back. The gateway does not give credentials back, so **a changed
+client id or secret is not detected**; to change one, remove the server by hand and run the role
+again.
 
 ## The address an agent uses
 

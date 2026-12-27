@@ -254,6 +254,22 @@ def spoil(state, kit, what):
         state.register()
         state.groups[0]["access_mcp_server_ids"].append("example_tools")
         return "the access group everyone holds the server example_tools already"
+    if what == "another group holds the server under another case":
+        state.register()
+        state.groups[0]["access_mcp_server_ids"].append("EXAMPLE_TOOLS")
+        return "the access group everyone holds the server example_tools already"
+    if what == "the gateway does not give back where the server points":
+        state.register()
+        del state.servers[1]["url"]
+        return "the gateway does not say what the server example_tools has for: url"
+    if what == "the gateway does not give back the server's access groups":
+        state.register()
+        del state.servers[1]["mcp_access_groups"]
+        return "the gateway does not say what the server example_tools has for: mcp_access_groups"
+    if what == "the gateway does not say which teams the group is given to":
+        state.register()
+        del state.groups[1]["assigned_team_ids"]
+        return "the gateway does not say what the access group mcp-example_tools has for: assigned_team_ids"
     raise AssertionError(what)
 
 
@@ -267,6 +283,10 @@ def spoil(state, kit, what):
         "a granted key does not exist",
         "a control key does not exist",
         "another group holds the server",
+        "another group holds the server under another case",
+        "the gateway does not give back where the server points",
+        "the gateway does not give back the server's access groups",
+        "the gateway does not say which teams the group is given to",
     ],
 )
 def test_additive_only_it_refuses_by_name_and_sends_nothing_that_writes(

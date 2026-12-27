@@ -27,6 +27,12 @@ COMPARED = (
     "allowed_tools",
     "mcp_access_groups",
 )
+# The settings that decide where a server points and who may reach it. The gateway gives each of
+# them back for every server; one it does not give back is a refusal, never "unchanged".
+REQUIRED = ("url", "transport", "auth_type", "mcp_access_groups")
+REQUIRED_WITH_AUTH = ("oauth2_flow", "token_url")
+# What an access group must say of itself: the servers it holds, and the keys and teams it is given to.
+GROUP_REQUIRED = ("access_mcp_server_ids", "assigned_key_ids", "assigned_team_ids")
 # What else an access group can grant or be given to: a group this collection adds has none of it.
 UNUSED = (
     "access_model_names",
@@ -195,13 +201,31 @@ def _plain(value):
     return value
 
 
+def _fold(name):
+    """A name or an id as it is compared: without regard to case.
+
+    The gateway refuses a second server whose name differs from a first one by case alone, so to it
+    the two are one name. Whether it also reads a group's list of servers that way is not something
+    this collection relies on: a name that differs by case alone counts as the same name here, and
+    the worst that follows is a refusal where the gateway would have told them apart.
+    """
+    return str(name).casefold()
+
+
 def _held(group):
-    """Every id and name by which ``group`` holds an MCP server."""
-    held = {str(each) for each in group.get("access_mcp_server_ids") or []}
+    """Every id and name by which ``group`` holds an MCP server, as ``_fold`` gives them."""
+    listed = group.get("access_mcp_server_ids")
+    held = {_fold(each) for each in (listed if isinstance(listed, list) else [])}
     for each in group.get("access_mcp_servers") or []:
         if isinstance(each, dict):
-            held |= {str(each[key]) for key in ("id", "name") if each.get(key)}
+            held |= {_fold(each[key]) for key in ("id", "name") if each.get(key)}
     return held
+
+
+def _refuse(refusals, reason):
+    """Add a reason once, however many declared servers it is found for."""
+    if reason not in refusals:
+        refusals.append(reason)
 
 
 def _records(answer, what, refusals):
@@ -214,9 +238,7 @@ def _records(answer, what, refusals):
 def _same_name(left, right):
     """Whether two names are one to the gateway, which tells servers apart without regard to case."""
     return (
-        isinstance(left, str)
-        and isinstance(right, str)
-        and left.casefold() == right.casefold()
+        isinstance(left, str) and isinstance(right, str) and _fold(left) == _fold(right)
     )
 
 
@@ -251,8 +273,11 @@ def _plan_server(server, live_servers, refusals, report):
             for key in ("server_name", "alias", "server_id")
         )
     ]
-    known = {name} | {
-        str(each["server_id"]) for each in carrying if each.get("server_id")
+    known = {_fold(name)} | {
+        _fold(each[key])
+        for each in carrying
+        for key in ("server_id", "server_name", "alias")
+        if each.get(key)
     }
     if len(carrying) > 1:
         refusals.append(
@@ -287,15 +312,25 @@ def _plan_server(server, live_servers, refusals, report):
             "the server %s is given to every key: allow_all_keys is true for it" % name
         )
         differs.append("allow_all_keys")
-    silent = [key for key in COMPARED if key not in live]
+    needed = REQUIRED + (REQUIRED_WITH_AUTH if server.get("auth") else ())
+    unsaid = [key for key in needed if key not in live]
+    if unsaid:
+        refusals.append(
+            "the gateway does not say what the server %s has for: %s; a setting that decides where the"
+            " server points or who may reach it is not taken as unchanged"
+            % (name, ", ".join(unsaid))
+        )
+    silent = [key for key in COMPARED if key not in live and key not in unsaid]
     unseen = (
         "; not given back, so not compared: %s" % ", ".join(silent) if silent else ""
     )
-    report.append(
-        "server %s: there%s%s"
-        % (name, ", not as declared" if differs else " as declared", unseen)
-    )
-    return False, not differs and "allow_all_keys" in live, known
+    state = " as declared"
+    if differs:
+        state = ", not as declared"
+    elif unsaid:
+        state = ", not seen to be as declared"
+    report.append("server %s: there%s%s" % (name, state, unseen))
+    return False, not differs and not unsaid and "allow_all_keys" in live, known
 
 
 def _plan_group(server, live_groups, known, tokens, keys, refusals, report):
@@ -305,12 +340,21 @@ def _plan_group(server, live_groups, known, tokens, keys, refusals, report):
     granted = ", ".join(sorted(server["keys"]))
     ours = [each for each in live_groups if each.get("access_group_name") == label]
     for other in live_groups:
-        if other.get("access_group_name") != label and _held(other) & known:
-            theirs = (
-                other.get("access_group_name")
-                or other.get("access_group_id")
-                or "without a name"
+        if other.get("access_group_name") == label:
+            continue
+        theirs = (
+            other.get("access_group_name")
+            or other.get("access_group_id")
+            or "without a name"
+        )
+        if not isinstance(other.get("access_mcp_server_ids"), list):
+            _refuse(
+                refusals,
+                "the gateway does not say which MCP servers the access group %s holds"
+                " (access_mcp_server_ids): it cannot be seen not to hold a declared server"
+                % theirs,
             )
+        if _held(other) & known:
             refusals.append(
                 "the access group %s holds the server %s already: its keys would get it"
                 % (theirs, name)
@@ -327,18 +371,26 @@ def _plan_group(server, live_groups, known, tokens, keys, refusals, report):
             )
         return True, False
     live = ours[0]
+    unsaid = [key for key in GROUP_REQUIRED if not isinstance(live.get(key), list)]
     differs = [
         key
         for key in ("access_mcp_server_ids", "assigned_key_ids")
-        if _plain(live.get(key)) != _plain(wanted[key])
+        if key not in unsaid and _plain(live[key]) != _plain(wanted[key])
     ]
     differs += [key for key in UNUSED if _plain(live.get(key)) is not None]
+    if unsaid:
+        refusals.append(
+            "the gateway does not say what the access group %s has for: %s; what a group holds and whom"
+            " it is given to is not taken as unchanged" % (label, ", ".join(unsaid))
+        )
     if differs:
         refusals.append(
             "an access group %s is there with other contents: %s"
             % (label, ", ".join(differs))
         )
-        report.append("access group %s: there, not as declared" % label)
+    if unsaid or differs:
+        state = "not as declared" if differs else "not seen to be as declared"
+        report.append("access group %s: there, %s" % (label, state))
         return False, False
     report.append(
         "access group %s: there as declared, with the server %s and the keys %s"

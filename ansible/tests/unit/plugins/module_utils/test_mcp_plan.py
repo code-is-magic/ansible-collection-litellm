@@ -325,6 +325,119 @@ def test_additive_only_another_group_that_holds_the_server_is_refused(kit, held)
     assert flags(plan) == (False, False, False)
 
 
+@pytest.mark.parametrize(
+    "held", ["EXAMPLE_TOOLS", "Example_Tools", "ID-OF-EXAMPLE_TOOLS", "by its record"]
+)
+def test_additive_only_another_group_that_holds_the_server_under_another_case_is_refused(
+    kit, held
+):
+    # The gateway takes two server names that differ by case alone for one name, so a group that
+    # holds the name in another case is not seen as holding some other server.
+    state = kit.State()
+    state.register()
+    if held == "by its record":
+        state.groups[0]["access_mcp_servers"] = [{"id": "x", "name": "Example_Tools"}]
+    else:
+        state.groups[0]["access_mcp_server_ids"].append(held)
+    plan = planned(state, kit)
+    assert (
+        "the access group everyone holds the server example_tools already: its keys would get it"
+        in plan["refusals"]
+    )
+    assert flags(plan) == (False, False, False)
+    assert "REFUSED: " in plan["report"][-1]
+
+
+def test_additive_only_another_group_that_holds_the_server_under_another_case_stops_a_first_apply(
+    kit,
+):
+    # Before the server is there at all: the name is taken in a group already.
+    state = kit.State()
+    state.groups[0]["access_mcp_server_ids"].append("EXAMPLE_TOOLS")
+    plan = planned(state, kit)
+    assert (
+        "the access group everyone holds the server example_tools already: its keys would get it"
+        in plan["refusals"]
+    )
+    assert flags(plan) == (False, False, False)
+
+
+def test_additive_only_a_group_that_does_not_say_what_it_holds_is_refused(kit):
+    state = kit.State()
+    state.register()
+    del state.groups[0]["access_mcp_server_ids"]
+    plan = planned(state, kit)
+    assert plan["refusals"] == [
+        "the gateway does not say which MCP servers the access group everyone holds"
+        " (access_mcp_server_ids): it cannot be seen not to hold a declared server"
+    ]
+    assert flags(plan) == (False, False, False)
+
+
+@pytest.mark.parametrize(
+    "setting",
+    ["url", "transport", "auth_type", "mcp_access_groups", "oauth2_flow", "token_url"],
+)
+def test_additive_only_a_setting_the_gateway_does_not_give_back_is_refused_by_name(
+    kit, setting
+):
+    # Where the server points and who may reach it: silence is not "unchanged".
+    state = kit.State()
+    state.register()
+    del state.servers[1][setting]
+    plan = planned(state, kit)
+    assert plan["refusals"] == [
+        "the gateway does not say what the server example_tools has for: %s; a setting that decides"
+        " where the server points or who may reach it is not taken as unchanged"
+        % setting
+    ]
+    assert flags(plan) == (False, False, False)
+    assert plan["servers"][0]["server_there"] is False
+    assert (
+        plan["report"][0] == "server example_tools: there, not seen to be as declared"
+    )
+
+
+def test_additive_only_a_server_without_a_credential_needs_no_token_address_given_back(
+    kit,
+):
+    state = kit.State()
+    declared = kit.declared(auth=None)
+    state.register(declared)
+    assert "token_url" not in state.servers[1]
+    plan = planned(state, kit, [declared])
+    assert plan["refusals"] == []
+    assert flags(plan) == (False, False, True)
+    # And one that the gateway says has a token address after all is not as declared.
+    state.servers[1]["token_url"] = "https://elsewhere.example.com/oauth/token"
+    plan = planned(state, kit, [declared])
+    assert (
+        "a server example_tools is there with other settings: token_url"
+        in plan["refusals"]
+    )
+
+
+@pytest.mark.parametrize(
+    "setting", ["access_mcp_server_ids", "assigned_key_ids", "assigned_team_ids"]
+)
+def test_additive_only_a_group_of_its_own_that_does_not_say_what_it_has_is_refused_by_name(
+    kit, setting
+):
+    state = kit.State()
+    state.register()
+    del state.groups[1][setting]
+    plan = planned(state, kit)
+    assert plan["refusals"] == [
+        "the gateway does not say what the access group mcp-example_tools has for: %s; what a group"
+        " holds and whom it is given to is not taken as unchanged" % setting
+    ]
+    assert flags(plan) == (False, False, False)
+    assert (
+        "access group mcp-example_tools: there, not seen to be as declared"
+        in plan["report"]
+    )
+
+
 def test_additive_only_two_servers_of_one_name_are_refused(kit):
     state = kit.State()
     state.register()
@@ -387,14 +500,16 @@ def test_safe_to_run_again_the_same_settings_said_another_way_are_no_difference(
     state.servers[1].update(
         static_headers=None, allowed_tools=None, mcp_access_groups=None
     )
-    del state.servers[1]["token_url"]  # a setting the gateway does not give back
+    del state.servers[1][
+        "allowed_tools"
+    ]  # a harmless setting the gateway does not give back
     state.groups[1].update(
         access_model_names=[], mcp_tool_permissions=None, assigned_team_ids=[]
     )
     plan = planned(state, kit)
     assert plan["refusals"] == []
     assert flags(plan) == (False, False, True)
-    assert "not given back, so not compared: token_url" in plan["report"][0]
+    assert "not given back, so not compared: allowed_tools" in plan["report"][0]
 
 
 def test_safe_to_run_again_a_server_without_its_group_gets_only_the_group(kit):

@@ -15,7 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Additive only: it adds a server and one access group per server, and never changes or deletes a
     server, a group or a key. It refuses, by name, when a server of that name has other settings,
     when the group has other members, when `allow_all_keys` is true for the server, when a named key
-    does not exist, and in the other cases its README lists.
+    does not exist, and in the other cases its README lists. A setting the gateway does not give
+    back is never taken as unchanged when it decides where a server points or who may reach it.
   - The one change to an existing record: a key that is granted a server gets the new group's id in
     its own list of groups.
   - `--check` sends no request that writes and reports what an apply would add.
