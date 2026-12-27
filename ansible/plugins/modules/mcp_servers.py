@@ -1,0 +1,537 @@
+#!/usr/bin/python
+# -*- coding: utf-8 -*-
+
+# GNU General Public License v3.0+ (see https://www.gnu.org/licenses/gpl-3.0.txt)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+from __future__ import annotations
+
+DOCUMENTATION = r"""
+---
+module: mcp_servers
+short_description: Add MCP servers to a LiteLLM gateway and grant each to named keys
+version_added: "1.0.0"
+description:
+  - Adds each declared MCP server to a LiteLLM gateway, and one access group per server that holds
+    that server and the keys it is granted to.
+  - Additive only. It never changes or deletes a server, an access group or a key. What the gateway
+    already has must be exactly what this module would have added, or it refuses and adds nothing.
+  - The one change to an existing record is the gateway's own. Adding an access group that names a
+    key puts the new group's id in that key's own list of groups (C(access_group_ids)). Nothing
+    else on the key changes.
+  - After an apply it proves each grant. Every key a server is granted to must list the server's
+    tools, and every control key must be refused them for lack of access.
+  - What it returns holds names and statuses only. It never holds a key, a client secret, a key's
+    id or an answer of the gateway.
+author:
+  - code-is-magic (@code-is-magic)
+attributes:
+  check_mode:
+    support: full
+    description:
+      - In check mode only C(GET) requests are sent. The report says what an apply would add.
+        The proof of the grants is not run, since it asks with C(POST).
+  diff_mode:
+    support: none
+    description: No diff is produced. The report says what was found and added.
+options:
+  api_url:
+    description:
+      - The address of the gateway's admin API, for example C(http://127.0.0.1:4000).
+      - No redirect is followed and no proxy is used. The keys go to this address only.
+    type: str
+    required: true
+  master_key:
+    description: The gateway's master key. It reads the lists and adds the server and the group.
+    type: str
+    required: true
+  servers:
+    description: The MCP servers to register, and for each the keys that may use it.
+    type: list
+    elements: dict
+    required: true
+    suboptions:
+      name:
+        description:
+          - The server's name and alias in the gateway. Lowercase letters, digits and
+            underscores, a letter first.
+          - An agent reaches the server at C(<api_url>/mcp/<name>).
+        type: str
+        required: true
+      url:
+        description: The address of the MCP server itself, C(http://) or C(https://).
+        type: str
+        required: true
+      transport:
+        description: How the gateway talks to the server.
+        type: str
+        required: true
+        choices: [http, sse]
+      description:
+        description: A line about the server, for people. It is sent and not compared afterwards.
+        type: str
+        default: ""
+      access_group:
+        description:
+          - The name of the access group that gives the server to its keys.
+          - By default C(mcp-<name>).
+        type: str
+      auth:
+        description:
+          - The OAuth 2.0 client credentials the gateway uses towards the server.
+          - Leave it out for a server that needs no credential.
+          - The gateway does not give credentials back, so a registered server's are not compared.
+        type: dict
+        suboptions:
+          client_id:
+            description: The client's id.
+            type: str
+            required: true
+          client_secret_ref:
+            description:
+              - Where the client's secret comes from. The name of an entry of O(client_secrets).
+              - This is a name, never the secret itself.
+            type: str
+            required: true
+          token_url:
+            description: The address where the gateway gets a token for the client.
+            type: str
+            required: true
+          scopes:
+            description: The scopes the gateway asks for.
+            type: list
+            elements: str
+            default: []
+      static_headers:
+        description:
+          - Headers the gateway sends to the server with every request.
+          - Not for credentials. The gateway lists them, and they are compared by name here.
+        type: dict
+        default: {}
+      allowed_tools:
+        description: The server's tools the gateway serves. Empty means all of them.
+        type: list
+        elements: str
+        default: []
+      keys:
+        description:
+          - The keys that may use the server, each by the name (alias) the gateway knows it by.
+          - Each is a name of an entry of O(keys). At least one.
+        type: list
+        elements: str
+        required: true
+      control_keys:
+        description:
+          - Keys that must not get the server. Each is a name of an entry of O(keys). At least one.
+          - After an apply each must be refused the server's tools for lack of access.
+        type: list
+        elements: str
+        required: true
+  keys:
+    description:
+      - The value of every key that O(servers) names, by its name.
+      - A name is the key's alias in the gateway. A value the gateway does not have, or has under
+        another alias, is refused.
+    type: dict
+    required: true
+  client_secrets:
+    description:
+      - The value of every client secret that O(servers) names, by its name.
+      - An empty mapping when no server has a credential. It has no default, as nothing that holds a credential has.
+    type: dict
+    required: true
+  access_denied_texts:
+    description:
+      - What the gateway says to a key that asks for a server it is not granted.
+      - A control key's refusal counts only when it holds one of these, whatever the case.
+      - The default is what LiteLLM v1.112.2 says.
+    type: list
+    elements: str
+    default:
+      - not allowed to access the requested MCP servers
+      - is not available to this key
+  timeout:
+    description: Seconds to wait for each answer of the gateway.
+    type: int
+    default: 30
+  validate_certs:
+    description: Whether the gateway's certificate is checked, when O(api_url) is C(https://).
+    type: bool
+    default: true
+notes:
+  - Give the task that calls this module C(no_log=true). The module marks its keys and secrets
+    itself, and its results hold none, but a task without it still shows where each value came from.
+  - It must not run at the same time as another writer of the same keys' access groups.
+"""
+
+EXAMPLES = r"""
+- name: Register one MCP server for one key, with another key as the control
+  richard_lynch.litellm.mcp_servers:
+    api_url: http://127.0.0.1:4000
+    master_key: "{{ gateway_master_key }}"
+    servers:
+      - name: example_tools
+        url: https://tools.example.com/mcp
+        transport: http
+        auth:
+          client_id: example-gateway
+          client_secret_ref: example_tools
+          token_url: https://tools.example.com/oauth/token
+        keys: [agent-one]
+        control_keys: [agent-two]
+    keys:
+      agent-one: "{{ key_of_agent_one }}"
+      agent-two: "{{ key_of_agent_two }}"
+    client_secrets:
+      example_tools: "{{ example_tools_client_secret }}"
+  no_log: true
+  register: registered
+
+- name: Say what was found, added and proved
+  ansible.builtin.debug:
+    var: registered.report
+"""
+
+RETURN = r"""
+report:
+  description:
+    - What the gateway has, what an apply adds or added, why it was refused, and what each key got.
+    - Names and statuses only.
+  returned: always
+  type: list
+  elements: str
+  sample:
+    - "server example_tools: not there; an apply adds it"
+refusals:
+  description: Every reason nothing was added. Empty when nothing was refused.
+  returned: always
+  type: list
+  elements: str
+added:
+  description: What this run added, in order.
+  returned: always
+  type: list
+  elements: str
+  sample: ["server example_tools", "access group mcp-example_tools"]
+would_add:
+  description: What an apply would add. In check mode only.
+  returned: always
+  type: list
+  elements: str
+proved:
+  description: Whether every grant was proved. False in check mode, where the proof is not run.
+  returned: always
+  type: bool
+tools:
+  description: The names of the tools each server's keys listed, by the server's name.
+  returned: always
+  type: dict
+failure:
+  description:
+    - Why the run stopped, in the module's own words. Empty when it did not.
+    - The same text as C(msg) of a failed run. A caller that hides the task's own output
+      (C(no_log)) and lets it pass (C(failed_when=false)) reads it from here.
+  returned: always
+  type: str
+"""
+
+import traceback
+
+from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.richard_lynch.litellm.plugins.module_utils import (
+    mcp_plan,
+)
+from ansible_collections.richard_lynch.litellm.plugins.module_utils.gateway import (
+    Gateway,
+    GatewayError,
+)
+
+HIDDEN = "[hidden]"
+LOOKED = "Only looked (check mode): no request that writes was sent, and no grant was proved."
+
+
+class Stop(Exception):
+    """The run cannot go on: the message is this module's own words."""
+
+
+def argument_spec():
+    auth = dict(
+        client_id=dict(type="str", required=True),
+        client_secret_ref=dict(type="str", required=True, no_log=False),
+        token_url=dict(type="str", required=True, no_log=False),
+        scopes=dict(type="list", elements="str", default=[]),
+    )
+    server = dict(
+        name=dict(type="str", required=True),
+        url=dict(type="str", required=True),
+        transport=dict(type="str", required=True, choices=["http", "sse"]),
+        description=dict(type="str", default=""),
+        access_group=dict(type="str"),
+        auth=dict(type="dict", options=auth),
+        static_headers=dict(type="dict", default={}),
+        allowed_tools=dict(type="list", elements="str", default=[]),
+        keys=dict(type="list", elements="str", required=True, no_log=False),
+        control_keys=dict(type="list", elements="str", required=True, no_log=False),
+    )
+    return dict(
+        api_url=dict(type="str", required=True),
+        master_key=dict(type="str", required=True, no_log=True),
+        servers=dict(type="list", elements="dict", required=True, options=server),
+        keys=dict(type="dict", required=True, no_log=True),
+        client_secrets=dict(type="dict", required=True, no_log=True),
+        access_denied_texts=dict(
+            type="list",
+            elements="str",
+            default=list(mcp_plan.ACCESS_DENIED_TEXTS),
+        ),
+        timeout=dict(type="int", default=30),
+        validate_certs=dict(type="bool", default=True),
+    )
+
+
+class Run:
+    """One run of the module: what it read, what it added and what it says."""
+
+    def __init__(self, params, check_mode, gateway=None):
+        self.servers = params["servers"]
+        self.check_mode = check_mode
+        self.texts = params["access_denied_texts"]
+        self.values = {name: str(value) for name, value in params["keys"].items()}
+        self.secrets = {
+            name: str(value) for name, value in params["client_secrets"].items()
+        }
+        self.tokens = {
+            name: mcp_plan.key_id(value) for name, value in self.values.items()
+        }
+        self.master_key = params["master_key"]
+        self.api_url = params["api_url"]
+        self.gateway = gateway or Gateway(
+            self.api_url, self.master_key, params["timeout"], params["validate_certs"]
+        )
+        self.result = {
+            "changed": False,
+            "report": [],
+            "refusals": [],
+            "added": [],
+            "would_add": [],
+            "proved": False,
+            "tools": {},
+        }
+
+    def hide(self, text):
+        """``text`` without any value this run was given, or made from one: the last line of defence,
+        for a gateway that gave a value back as the name of something."""
+        hidden = [
+            self.master_key,
+            *self.values.values(),
+            *self.secrets.values(),
+            *self.tokens.values(),
+        ]
+        for value in sorted((each for each in hidden if each), key=len, reverse=True):
+            text = text.replace(value, HIDDEN)
+        return text
+
+    def finished(self):
+        """The result as it leaves the module."""
+        result = dict(self.result)
+        for field in ("report", "refusals", "added", "would_add"):
+            result[field] = [self.hide(line) for line in result[field]]
+        result["tools"] = {
+            self.hide(server): [self.hide(tool) for tool in tools]
+            for server, tools in result["tools"].items()
+        }
+        return result
+
+    def check_declaration(self):
+        problems = mcp_plan.declaration_problems(
+            self.servers, self.values, self.secrets
+        )
+        if not mcp_plan.ADDRESS.match(self.api_url):
+            problems.append(
+                "the gateway's address is not an http or https address without a login"
+            )
+        named = {
+            key
+            for server in self.servers
+            for key in server["keys"] + server["control_keys"]
+        }
+        for key in sorted(named & set(self.values)):
+            if not self.values[key].startswith("sk-"):
+                problems.append(
+                    "the value given for the key %s is not a LiteLLM key: it does not begin sk-"
+                    % key
+                )
+        if problems:
+            self.result["refusals"] = problems
+            self.result["report"] = ["REFUSED: %s" % problem for problem in problems]
+            raise Stop(
+                "What was declared cannot be registered, and nothing was asked of the gateway."
+            )
+
+    def look(self):
+        """The plan from what the gateway has now."""
+        named = sorted(
+            {
+                key
+                for server in self.servers
+                for key in server["keys"] + server["control_keys"]
+            }
+        )
+        keys = {key: self.gateway.key(self.tokens[key]) for key in named}
+        return mcp_plan.plan(
+            self.servers, self.gateway.servers(), self.gateway.groups(), keys
+        )
+
+    def body(self, server):
+        """The server as it is sent: its settings, and its client's id and secret."""
+        body = mcp_plan.wanted_server(server)
+        auth = server.get("auth")
+        if auth:
+            body["credentials"] = {
+                "client_id": auth["client_id"],
+                "client_secret": self.secrets[auth["client_secret_ref"]],
+                "scopes": list(auth.get("scopes") or []),
+            }
+        return body
+
+    def add(self, plan):
+        """Add what the plan says is missing: each server, then its group once the server is there
+        as declared. A server no group holds reaches no key, so stopping in between gives nothing
+        away, and the next run goes on from there."""
+        declared = {server["name"]: server for server in self.servers}
+        for each in plan["servers"]:
+            server = declared[each["name"]]
+            if each["add_server"]:
+                self.gateway.add_server(self.body(server))
+                self.result["changed"] = True
+                self.result["added"].append("server %s" % each["name"])
+                kept = self.look()
+                there = [
+                    now
+                    for now in kept["servers"]
+                    if now["name"] == each["name"] and now["server_there"]
+                ]
+                if kept["refusals"] or not there:
+                    self.result["report"] = kept["report"]
+                    self.result["refusals"] = kept["refusals"]
+                    raise Stop(
+                        "The gateway does not have the server %s as it was declared after adding it, so its"
+                        " access group was not added and no key was given it."
+                        % each["name"]
+                    )
+            if each["add_group"]:
+                self.gateway.add_group(mcp_plan.wanted_group(server, self.tokens))
+                self.result["changed"] = True
+                self.result["added"].append("access group %s" % each["group"])
+
+    def prove(self, plan):
+        """Ask for each registered server's tools with each of its keys."""
+        proved = bool(plan["servers"])
+        for server in self.servers:
+            name = server["name"]
+            granted = {
+                key: self.gateway.tools_list(name, self.values[key])
+                for key in server["keys"]
+            }
+            control = {
+                key: self.gateway.tools_list(name, self.values[key])
+                for key in server["control_keys"]
+            }
+            read = mcp_plan.read_back(name, granted, control, self.texts)
+            self.result["report"] += read["report"]
+            self.result["tools"][name] = read["tools"]
+            proved = proved and read["proved"]
+        self.result["proved"] = proved
+        return proved
+
+    def said_of_additions(self):
+        """What this run did to the keys: the one change to a record that was there before."""
+        lines = []
+        if self.result["added"]:
+            lines.append("added by this run: %s" % ", ".join(self.result["added"]))
+        groups = {
+            server["name"]: mcp_plan.group_name(server) for server in self.servers
+        }
+        for server in self.servers:
+            if "access group %s" % groups[server["name"]] in self.result["added"]:
+                lines += [
+                    "key %s: the access group %s was added to this key's own list of groups; nothing else on"
+                    " the key was changed" % (key, groups[server["name"]])
+                    for key in sorted(server["keys"])
+                ]
+        return lines
+
+    def run(self):
+        self.check_declaration()
+        plan = self.look()
+        self.result["report"] = list(plan["report"])
+        self.result["refusals"] = list(plan["refusals"])
+        if plan["refusals"]:
+            raise Stop(
+                "Refused, and nothing was added: %s" % "; ".join(plan["refusals"])
+            )
+        missing = [
+            "server %s" % each["name"] for each in plan["servers"] if each["add_server"]
+        ]
+        missing += [
+            "access group %s" % each["group"]
+            for each in plan["servers"]
+            if each["add_group"]
+        ]
+        if self.check_mode:
+            self.result["would_add"] = missing
+            self.result["changed"] = bool(missing)
+            self.result["report"].append(LOOKED)
+            return
+        if missing:
+            self.add(plan)
+            plan = self.look()
+            self.result["report"] = self.said_of_additions() + plan["report"]
+            self.result["refusals"] = list(plan["refusals"])
+        if plan["refusals"] or not all(each["registered"] for each in plan["servers"]):
+            raise Stop(
+                "The gateway does not have every server and access group as declared after the apply."
+            )
+        if not self.prove(plan):
+            raise Stop(
+                "The grants are not proved: a key that is granted a server does not list its tools, or a"
+                " control key is not refused it for lack of access."
+            )
+
+
+def carried_out(run):
+    """Run it. The result as it leaves the module: ``failure`` says why it stopped, or nothing."""
+    try:
+        run.run()
+        failure = ""
+    except (Stop, GatewayError) as stop:
+        done = ""
+        if run.result["added"]:
+            done = (
+                " Added before that: %s. Run it again to go on: what is there as declared is left alone."
+                % ", ".join(run.result["added"])
+            )
+        failure = str(stop).rstrip(".") + "." + done
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        # Its kind and where, never its text: an error can quote what it was handling.
+        where = traceback.extract_tb(error.__traceback__)[-1]
+        failure = "The module failed: %s at %s line %s." % (
+            type(error).__name__,
+            where.name,
+            where.lineno,
+        )
+    result = run.finished()
+    result["failure"] = run.hide(failure)
+    return result
+
+
+def main():
+    module = AnsibleModule(argument_spec=argument_spec(), supports_check_mode=True)
+    result = carried_out(Run(module.params, module.check_mode))
+    if result["failure"]:
+        module.fail_json(msg=result["failure"], **result)
+    module.exit_json(**result)
+
+
+if __name__ == "__main__":
+    main()

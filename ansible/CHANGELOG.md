@@ -4,8 +4,31 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.1.0]
+## [Unreleased]
 
 ### Added
 
-- The collection, with the `hello` example role and filter.
+- `config_mcp`: a role that registers MCP servers in a LiteLLM gateway and grants each to named
+  keys. Its input is a declaration: the servers (name, address, transport, where the client's secret
+  comes from) and, for each, the keys that may use it and the control keys that must not. The caller
+  supplies the admin API's address, the master key and the values.
+  - Additive only: it adds a server and one access group per server, and never changes or deletes a
+    server, a group or a key. It refuses, by name, when a server of that name has other settings,
+    when the group has other members, when `allow_all_keys` is true for the server, when a named key
+    does not exist, and in the other cases its README lists.
+  - The one change to an existing record: a key that is granted a server gets the new group's id in
+    its own list of groups.
+  - `--check` sends no request that writes and reports what an apply would add.
+  - After an apply it proves each grant: every granted key lists the server's tools, and every
+    control key is refused them for lack of access.
+  - A second apply reports no change, and an apply that stopped halfway is completed by the next.
+  - The task that is given the keys is `no_log`; what the role reports holds names and statuses only.
+- `mcp_servers`: the module the role calls.
+
+### Removed
+
+- The template's example role `hello` and filter `greeting`.
+
+## [0.1.0]
+
+Not released: the version the collection's scaffold was generated with.

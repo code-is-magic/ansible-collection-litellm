@@ -6,13 +6,21 @@ version: 0.1.0
 readme: README.md
 authors:
   - "code-is-magic"
-description: "LiteLLM gateway roles for Ansible estates"
+description: >-
+  LiteLLM gateway roles for Ansible estates: register MCP servers in a gateway and grant each to
+  named keys, additively, with a check mode that writes nothing and a proof of each grant.
 license:
   - GPL-3.0-or-later
 tags:
   - infrastructure
+  - litellm
+  - mcp
+  - gateway
 dependencies: {}
 repository: https://github.com/code-is-magic/ansible-collection-litellm
+documentation: https://github.com/code-is-magic/ansible-collection-litellm/blob/main/ansible/README.md
+homepage: https://github.com/code-is-magic/ansible-collection-litellm
+issues: https://github.com/code-is-magic/ansible-collection-litellm/issues
 build_ignore:
   - .gitignore
   - collection.py
