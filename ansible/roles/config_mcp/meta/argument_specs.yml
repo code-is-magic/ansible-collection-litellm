@@ -1,0 +1,127 @@
+---
+argument_specs:
+  main:
+    short_description: Register MCP servers in a LiteLLM gateway and grant each to named keys.
+    description:
+      - Adds each declared MCP server to a LiteLLM gateway, and one access group per server that
+        holds that server and the keys it is granted to. Additive only. It never changes or deletes
+        a server, an access group or a key, and refuses when what is there is not what it would add.
+      - The one change to an existing record is that a key which is granted a server gets the new
+        group's id in its own list of groups. Nothing else on the key changes.
+      - In check mode it sends no request that writes, and reports what an apply would add.
+      - After an apply it proves each grant with the keys themselves.
+    options:
+      config_mcp_api_url:
+        type: str
+        required: true
+        description:
+          - The address of the gateway's admin API, for example C(http://127.0.0.1:4000).
+          - Run the role on the gateway's own host with a loopback address, so that the master key
+            does not cross the network.
+      config_mcp_master_key:
+        type: str
+        required: true
+        no_log: true
+        description: The gateway's master key, or the key of a proxy admin.
+      config_mcp_servers:
+        type: list
+        elements: dict
+        required: true
+        description: The MCP servers to register, and for each the keys that may use it.
+        options:
+          name:
+            type: str
+            required: true
+            description:
+              - The server's name and alias in the gateway. Lowercase letters, digits and
+                underscores, a letter first.
+          url:
+            type: str
+            required: true
+            description: The address of the MCP server itself.
+          transport:
+            type: str
+            required: true
+            choices: [http, sse]
+            description: How the gateway talks to the server.
+          description:
+            type: str
+            default: ""
+            description: A line about the server, for people.
+          access_group:
+            type: str
+            description: The access group's name. By default C(mcp-<name>).
+          auth:
+            type: dict
+            description:
+              - The OAuth 2.0 client credentials the gateway uses towards the server.
+              - Leave it out for a server that needs no credential.
+            options:
+              client_id:
+                type: str
+                required: true
+                description: The client's id.
+              client_secret_ref:
+                type: str
+                required: true
+                description:
+                  - Where the client's secret comes from. The name of an entry of
+                    O(config_mcp_client_secrets), never the secret itself.
+              token_url:
+                type: str
+                required: true
+                description: The address where the gateway gets a token for the client.
+              scopes:
+                type: list
+                elements: str
+                default: []
+                description: The scopes the gateway asks for.
+          static_headers:
+            type: dict
+            default: {}
+            description: Headers the gateway sends to the server. Not for credentials.
+          allowed_tools:
+            type: list
+            elements: str
+            default: []
+            description: The server's tools the gateway serves. Empty means all of them.
+          keys:
+            type: list
+            elements: str
+            required: true
+            description:
+              - The keys that may use the server, each by the name (alias) the gateway knows it by
+                and by which O(config_mcp_keys) holds its value. At least one.
+          control_keys:
+            type: list
+            elements: str
+            required: true
+            description:
+              - Keys that must not get the server, named the same way. At least one. After an apply
+                each must be refused the server's tools for lack of access.
+      config_mcp_keys:
+        type: dict
+        required: true
+        no_log: true
+        description:
+          - The value of every key that O(config_mcp_servers) names, by its name. A name is the
+            key's alias in the gateway.
+      config_mcp_client_secrets:
+        type: dict
+        required: true
+        no_log: true
+        description:
+          - The value of every client secret that O(config_mcp_servers) names, by its name. An
+            empty mapping when no server has a credential.
+      config_mcp_access_denied_texts:
+        type: list
+        elements: str
+        description:
+          - What the gateway says to a key that asks for a server it is not granted. The default
+            is what LiteLLM v1.112.2 says.
+      config_mcp_timeout:
+        type: int
+        description: Seconds to wait for each answer of the gateway.
+      config_mcp_validate_certs:
+        type: bool
+        description: Whether the gateway's certificate is checked.
