@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-27
+
+The first release.
+
 ### Added
 
 - `config_mcp`: a role that registers MCP servers in a LiteLLM gateway and grants each to named
@@ -24,11 +28,3 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - A second apply reports no change, and an apply that stopped halfway is completed by the next.
   - The task that is given the keys is `no_log`; what the role reports holds names and statuses only.
 - `mcp_servers`: the module the role calls.
-
-### Removed
-
-- The template's example role `hello` and filter `greeting`.
-
-## [0.1.0]
-
-Not released: the version the collection's scaffold was generated with.
