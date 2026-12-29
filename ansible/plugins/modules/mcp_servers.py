@@ -230,7 +230,10 @@ report:
   sample:
     - "server example_tools: not there; an apply adds it"
 refusals:
-  description: Every reason nothing was added. Empty when nothing was refused.
+  description:
+    - The reasons for which the run refused. Empty when it did not stop on a refusal.
+    - When the look before the first addition found them, nothing was added. A refusal that is
+      found after an addition takes nothing back, and RV(added) says what this run added.
   returned: always
   type: list
   elements: str
@@ -384,7 +387,9 @@ class Run:
         self.asked = False
         # What a run says of an addition the gateway did not confirm.
         self.notes = []
-        # Every organisation, team and key the gateway has, as last read.
+        # The organisations, teams and keys as the gateway's admin API served them when they were
+        # last read: the keys and the teams page by page, the organisations in one answer, and the
+        # permissions of a team or an organisation each in a request of its own. Not a snapshot.
         self.others = None
         # Which look was begun last, and whether it was read to its end.
         self.looking, self.whole = None, False
@@ -557,9 +562,10 @@ class Run:
     def add(self, plan):
         """Add what the plan says is missing: each server, then its group once the server is there
         as declared. Stopping in between leaves a server whose group this run did not add. A
-        group that was there before, and whatever else mentions a server of that name, gives it
-        to its keys from that moment: the look before the first addition refuses on what it sees
-        of that, and the look after the last one finds the rest."""
+        group that was there before and names the server may give it to its keys from that
+        moment, and so may whatever else mentions a server of that name. The look before the first
+        addition refuses on what it sees of that. The look after the last one makes the same
+        inspection again, with the same limits: it reads lists, and can miss a record too."""
         declared = {server["name"]: server for server in self.servers}
 
         def entry(now, name):

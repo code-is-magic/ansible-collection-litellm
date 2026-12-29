@@ -327,7 +327,7 @@ def test_keeps_values_out_of_sight_nothing_the_play_prints_holds_a_value_at_any_
         assert "GET /key/info: HTTP 401." in printed
     if scenario == "a refusal":
         assert (
-            "the access group [hidden] holds the server example_tools already"
+            "the access group [hidden] names the server example_tools already"
             in printed
         )
 

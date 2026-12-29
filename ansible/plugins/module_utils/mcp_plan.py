@@ -568,8 +568,8 @@ def _plan_group(server, live_groups, known, tokens, keys, refusals, report):
             )
         elif held & known:
             refusals.append(
-                "the access group %s holds the server %s already: its keys would get it"
-                % (theirs, name)
+                "the access group %s names the server %s already, and it is not the group"
+                " declared for that server" % (theirs, name)
             )
     if not ours:
         report.append(
@@ -914,8 +914,8 @@ def _plan_others(declared, reach, others, named, refusals, report):
                     )
                 if group_id is not None and group_id in groups:
                     refusals.append(
-                        "%s has the access group %s in its own list of groups: its keys and its"
-                        " people would get the server %s"
+                        "%s has the access group %s in its own list of groups, which is the group"
+                        " of the server %s: a declaration names keys only"
                         % (who, group_name(server), name)
                     )
     found, listed = _read(others, "key", "keys", refusals)
@@ -967,9 +967,13 @@ def plan(declared, live_servers, live_groups, keys, others):
     ``declared`` is the list of servers, ``live_servers`` and ``live_groups`` the gateway's lists.
     ``keys`` has, for each key the declaration names, what the gateway said of the value given for
     it: ``token`` (its id), ``found``, ``alias`` and ``group_ids`` (its own list of groups, or None).
-    ``others`` has the gateway's every organisation (``organisations``), team (``teams``) and key
-    (``keys``), each with the permissions it has of its own, and its ``toolsets`` when one of them
-    names a toolset. One refusal anywhere means that nothing at all is added.
+    ``others`` has the organisations (``organisations``), the teams (``teams``) and the keys
+    (``keys``) as the gateway's admin API served them, each with the permissions it has of its own,
+    and its ``toolsets`` when one of them names a toolset. The keys and the teams were read page by
+    page, the organisations in one answer, and the permissions of a team or an organisation each in
+    a request of its own. That is not a snapshot, so a record can be missing from the paged lists.
+    The module adds nothing when the plan of the look before the first addition holds a refusal;
+    what it added before a later plan held one stays.
 
     The report made here does not hold ``NOT_LOOKED_AT``: the module ends every report with it,
     also the report of a run that never got as far as a plan.

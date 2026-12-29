@@ -328,7 +328,8 @@ def test_additive_only_another_group_that_holds_the_server_is_refused(kit, held)
     state.groups[0]["access_mcp_server_ids"].append(held)
     plan = planned(state, kit)
     assert (
-        "the access group everyone holds the server example_tools already: its keys would get it"
+        "the access group everyone names the server example_tools already, and it is not the group"
+        " declared for that server"
         in (plan["refusals"])
     )
     assert flags(plan) == (False, False, False)
@@ -350,7 +351,8 @@ def test_additive_only_another_group_that_holds_the_server_under_another_case_is
         state.groups[0]["access_mcp_server_ids"].append(held)
     plan = planned(state, kit)
     assert (
-        "the access group everyone holds the server example_tools already: its keys would get it"
+        "the access group everyone names the server example_tools already, and it is not the group"
+        " declared for that server"
         in plan["refusals"]
     )
     assert flags(plan) == (False, False, False)
@@ -365,7 +367,8 @@ def test_additive_only_another_group_that_holds_the_server_under_another_case_st
     state.groups[0]["access_mcp_server_ids"].append("EXAMPLE_TOOLS")
     plan = planned(state, kit)
     assert (
-        "the access group everyone holds the server example_tools already: its keys would get it"
+        "the access group everyone names the server example_tools already, and it is not the group"
+        " declared for that server"
         in plan["refusals"]
     )
     assert flags(plan) == (False, False, False)
@@ -405,7 +408,8 @@ def test_additive_only_a_group_that_does_not_say_what_it_holds_is_refused(kit, c
     assert planned(state, kit)["refusals"] == []
     state.groups[0]["access_mcp_servers"] = [{"id": "ID-OF-EXAMPLE_TOOLS", "name": None}]
     assert planned(state, kit)["refusals"] == [
-        "the access group everyone holds the server example_tools already: its keys would get it"
+        "the access group everyone names the server example_tools already, and it is not the group"
+        " declared for that server"
     ]
 
 
@@ -972,7 +976,7 @@ def _toolsets(state, kit):
 
 def _other_groups(state, kit):
     state.groups[0]["access_mcp_server_ids"].append(kit.NAME)
-    return "the access group everyone holds the server example_tools already"
+    return "the access group everyone names the server example_tools already"
 
 
 def _server_tags(state, kit):
@@ -1175,8 +1179,8 @@ def test_reached_only_as_declared_an_organisation_is_read_like_a_team(kit):
     state.register()
     state.organisation("acme", access_group_ids=["id-of-mcp-example_tools"])
     assert planned(state, kit)["refusals"] == [
-        "the organisation acme has the access group mcp-example_tools in its own list of groups:"
-        " its keys and its people would get the server example_tools"
+        "the organisation acme has the access group mcp-example_tools in its own list of groups,"
+        " which is the group of the server example_tools: a declaration names keys only"
     ]
     # No list of organisations at all is a refusal.
     others = dict(kit.others(state))

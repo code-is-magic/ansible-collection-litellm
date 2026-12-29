@@ -302,11 +302,11 @@ def spoil(state, kit, what):
     if what == "another group holds the server":
         state.register()
         state.groups[0]["access_mcp_server_ids"].append("example_tools")
-        return "the access group everyone holds the server example_tools already"
+        return "the access group everyone names the server example_tools already"
     if what == "another group holds the server under another case":
         state.register()
         state.groups[0]["access_mcp_server_ids"].append("EXAMPLE_TOOLS")
-        return "the access group everyone holds the server example_tools already"
+        return "the access group everyone names the server example_tools already"
     if what == "the gateway does not give back where the server points":
         state.register()
         del state.servers[1]["url"]
@@ -643,7 +643,7 @@ def test_keeps_values_out_of_sight_a_value_the_gateway_gives_back_as_a_name_is_h
         )
         result = carried_out(stand_in, kit)
         assert (
-            "the access group [hidden] holds the server example_tools already"
+            "the access group [hidden] names the server example_tools already"
             in result["failure"]
         )
 
@@ -767,8 +767,8 @@ def reach(state, kit, what):
         state.register()
         state.team("ops", access_group_ids=["id-of-%s" % group])
         return (
-            "the team ops has the access group mcp-example_tools in its own list of groups: its"
-            " keys and its people would get the server example_tools"
+            "the team ops has the access group mcp-example_tools in its own list of groups, which"
+            " is the group of the server example_tools: a declaration names keys only"
         )
     if what == "another key names the server":
         state.permit(third, mcp_servers=[name])

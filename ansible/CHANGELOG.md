@@ -47,6 +47,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     certificate is not checked.
   - The task that is given the keys is `no_log`; what the role reports holds names and statuses
     only, and never the id of a key, which the gateway makes from the key's value.
+  - Its README, its messages and the comments in its code say what the role establishes and no
+    more: a refusal says that a group or a record names a server, not that its keys get it; and a
+    read that fails after an addition leaves what was added in place.
 - `mcp_servers`: the module the role calls.
 
 ### Removed
