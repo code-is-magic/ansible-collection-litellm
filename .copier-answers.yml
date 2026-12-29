@@ -9,7 +9,7 @@ description: LiteLLM gateway roles for Ansible estates
 galaxy_namespace: richard_lynch
 project_name: ansible-collection-litellm
 publish_galaxy_ansible: false
-publish_github_ansible: false
+publish_github_ansible: true
 release_app_id: 6379546
 repo_owner: code-is-magic
 stacks:

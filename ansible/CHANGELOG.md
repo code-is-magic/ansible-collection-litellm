@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-29
+
+The first release. It is published on GitHub only, not on Ansible Galaxy.
+
 ### Added
 
 - `config_mcp`: a role that registers MCP servers in a LiteLLM gateway and grants each to named
@@ -51,11 +55,3 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     more: a refusal says that a group or a record names a server, not that its keys get it; and a
     read that fails after an addition leaves what was added in place.
 - `mcp_servers`: the module the role calls.
-
-### Removed
-
-- The template's example role `hello` and filter `greeting`.
-
-## [0.1.0]
-
-Not released: the version the collection's scaffold was generated with.

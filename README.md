@@ -38,4 +38,4 @@ Commit and push as usual from the host or the container: the git hooks run in th
 ## Licence
 
 GPL-3.0-or-later. The text is in [LICENSE](LICENSE); the collection carries a copy of its own
-in [`ansible/LICENSE`](ansible/LICENSE), so that the tarball Galaxy serves holds it.
+in [`ansible/LICENSE`](ansible/LICENSE), so that the released tarball holds it.

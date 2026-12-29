@@ -5,8 +5,13 @@
 Roles for a [LiteLLM](https://docs.litellm.ai/) gateway that other tooling installs and runs: they
 declare what the gateway serves, and never change or remove what is already there.
 
+Releases are on [GitHub](https://github.com/code-is-magic/ansible-collection-litellm/releases), not on
+Ansible Galaxy. From an empty directory:
+
 ```sh
-ansible-galaxy collection install richard_lynch.litellm
+gh release download v1.0.0 --repo code-is-magic/ansible-collection-litellm --pattern '*.tar.gz' --pattern SHA256SUMS
+sha256sum --check --strict SHA256SUMS
+ansible-galaxy collection install ./richard_lynch-litellm-1.0.0.tar.gz -p ./collections --offline --no-deps
 ```
 
 ## What is in it
