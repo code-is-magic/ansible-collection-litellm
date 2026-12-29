@@ -1,0 +1,16 @@
+---
+# The gateway's address, its master key, the servers, the keys and the client secrets have no
+# default: the caller gives each (meta/argument_specs.yml).
+
+# What the gateway says to a key that asks for a server it is not granted. A control key's refusal
+# counts only when it holds one of these, whatever the case. These are LiteLLM v1.112.2's words;
+# the second is for a key that is bound to an agent.
+config_mcp_access_denied_texts:
+  - not allowed to access the requested MCP servers
+  - is not available to this key
+
+# Seconds to wait for each answer of the gateway.
+config_mcp_timeout: 30
+
+# Whether the gateway's certificate is checked, when its address is https://.
+config_mcp_validate_certs: true

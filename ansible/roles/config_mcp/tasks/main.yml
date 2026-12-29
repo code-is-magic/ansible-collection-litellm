@@ -1,0 +1,35 @@
+---
+# Everything that reads a key or a secret happens in the one module call below, which shows nothing.
+# The module's own failure would be hidden with the rest of what that task says, so it is not let
+# fail there: the two tasks after it say what was found and stop the play, and they touch no value.
+# A module that gave no report (it refused its arguments) said nothing of what is not looked at, so
+# the role says that line in its place.
+- name: Look at the gateway, add what is declared and missing, and prove each grant
+  richard_lynch.litellm.mcp_servers:
+    api_url: "{{ config_mcp_api_url }}"
+    master_key: "{{ config_mcp_master_key }}"
+    servers: "{{ config_mcp_servers }}"
+    keys: "{{ config_mcp_keys }}"
+    client_secrets: "{{ config_mcp_client_secrets }}"
+    access_denied_texts: "{{ config_mcp_access_denied_texts }}"
+    timeout: "{{ config_mcp_timeout }}"
+    validate_certs: "{{ config_mcp_validate_certs }}"
+  register: config_mcp_registered
+  failed_when: false
+  no_log: true
+
+- name: Report what the gateway has, what was added and what each key got
+  ansible.builtin.debug:
+    msg: >-
+      {{ config_mcp_registered.report
+         | default(['The module gave no report.', __config_mcp_not_looked_at], true) }}
+
+- name: Stop unless everything declared is there and proved, or an apply would add it
+  ansible.builtin.assert:
+    that:
+      - config_mcp_registered.failure is defined
+      - config_mcp_registered.failure | length == 0
+    fail_msg: >-
+      {{ config_mcp_registered.failure
+         | default(config_mcp_registered.msg | default('The module gave no result.'), true) }}
+    quiet: true
