@@ -1,0 +1,17 @@
+---
+# What no run looks at: word for word the line the module ends every report with (a unit test holds
+# the two together). The role prints it itself in the one case in which the module gave no report.
+__config_mcp_not_looked_at: >-
+  not looked at: a user's own record, which gives servers to a user who comes without a key (to
+  that user's keys it only narrows); the session keys the gateway makes for a user who is signed
+  in to its admin UI, which its list of keys leaves out; the record of an end user a request
+  names, which only narrows; an agent's record and its access groups, which narrow what a key that
+  is bound to the agent reaches, and an agent the gateway manages itself; the master key and
+  whoever has an admin role, whom the gateway lets reach every server unless their key is of a
+  team or is narrowed by permissions of its own; a server that a user submitted for review, which
+  that user may reach and the list of servers may not show (no server this collection adds has a
+  submitter); whether a server is open to callers from outside the gateway's own network
+  (available_on_public_internet) and whether it is shown on the gateway's public page, neither of
+  which gives anyone a tool; a grant that was there before the look and that the look missed
+  because the gateway's lists changed while they were read (they are read as the gateway serves
+  them, page by page, which is not a snapshot); anything that is granted after the last look
