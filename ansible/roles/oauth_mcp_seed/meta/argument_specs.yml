@@ -1,0 +1,96 @@
+---
+argument_specs:
+  main:
+    short_description: Store a person's upstream OAuth token in a LiteLLM gateway for the user who owns the agent keys.
+    description:
+      - For MCP servers that act as a person (OAuth authorization code) and that the gateway
+        already serves, stores that person's upstream token for one gateway user. It never
+        registers or changes a server.
+      - Before anything is stored, each refresh token is redeemed, its account must be the
+        expected one, and every scope that an allowed tool needs must have been granted to it.
+      - Providers that rotate refresh tokens are not supported. A redeem that is answered with
+        another refresh token stops the play before the gateway is asked anything.
+      - The token is stored through a short-lived seeding key, which is always deleted. A key
+        that is not established gone fails the play.
+      - In check mode nothing that writes is sent to the gateway. An apply stores each credential
+        again every time and reports changed.
+    options:
+      oauth_mcp_seed_api_url:
+        type: str
+        required: true
+        description:
+          - The address of the gateway's admin API, for example C(http://127.0.0.1:4000).
+          - It must be C(https://), or C(http://) on a loopback host. Run the role on the
+            gateway's own host against loopback, or over https. The master key and a person's
+            refresh token are never sent over the network in clear.
+      oauth_mcp_seed_master_key:
+        type: str
+        required: true
+        no_log: true
+        description: The gateway's master key. It makes and deletes the seeding key.
+      oauth_mcp_seed_user_id:
+        type: str
+        required: true
+        description:
+          - The gateway user the tokens are stored for, the user who owns the keys that are to
+            reach the servers. It must not be an admin of the gateway. The role does not check
+            that.
+      oauth_mcp_seed_servers:
+        type: list
+        elements: dict
+        required: true
+        description: The servers to seed. Each must already be served by the gateway.
+        options:
+          name:
+            type: str
+            required: true
+            description: The server's name in the gateway.
+          server_id:
+            type: str
+            required: true
+            description:
+              - The server's id in the gateway, as pinned in its C(config.yaml) or as the gateway
+                gave it. Letters, digits, hyphens and underscores.
+          allowed_tools:
+            type: list
+            elements: str
+            required: true
+            description:
+              - The server's tools the gateway serves. At least one, and each needs an entry in
+                O(oauth_mcp_seed_tool_scopes). A server without a list of its tools is refused.
+          scopes:
+            type: list
+            elements: str
+            required: true
+            description: The scopes the gateway is told the stored token has. At least one.
+          credential:
+            type: str
+            required: true
+            description:
+              - Whose token is stored for the server. The name of an entry of
+                O(oauth_mcp_seed_credentials), never a value.
+      oauth_mcp_seed_credentials:
+        type: dict
+        required: true
+        no_log: true
+        description:
+          - What each credential name stands for. A mapping of names to mappings with
+            C(client_id), C(client_secret), C(refresh_token), C(token_url), C(userinfo_url) and
+            C(account), the account the token must belong to.
+      oauth_mcp_seed_tool_scopes:
+        type: dict
+        required: true
+        description:
+          - The scopes each tool needs, by the server's name and then the tool's. An empty list
+            says that a tool needs none. An allowed tool without an entry fails the play.
+      oauth_mcp_seed_key_lifetime:
+        type: str
+        description:
+          - How long the seeding key lasts if it is not deleted, such as C(15m). One hour at
+            most. The same run deletes it.
+      oauth_mcp_seed_timeout:
+        type: int
+        description: Seconds to wait for each answer, of the gateway and of the OAuth server.
+      oauth_mcp_seed_validate_certs:
+        type: bool
+        description: Whether certificates are checked, the gateway's and the OAuth server's.

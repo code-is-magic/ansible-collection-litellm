@@ -1,0 +1,38 @@
+---
+# Everything that reads a key, a secret or a token happens in the one module call below, which
+# shows nothing. That goes for the seeding key too: it is made, used and deleted inside that call
+# and is never a fact, a registered value or an argument of another task. The module's own failure
+# would be hidden with the rest of what that task says, so it is not let fail there: the two tasks
+# after it say what was found and stop the play, and they touch no value.
+- name: Check each token, seed it through a short-lived key, and delete that key
+  richard_lynch.litellm.mcp_oauth_seed:
+    api_url: "{{ oauth_mcp_seed_api_url }}"
+    master_key: "{{ oauth_mcp_seed_master_key }}"
+    user_id: "{{ oauth_mcp_seed_user_id }}"
+    servers: "{{ oauth_mcp_seed_servers }}"
+    credentials: "{{ oauth_mcp_seed_credentials }}"
+    tool_scopes: "{{ oauth_mcp_seed_tool_scopes }}"
+    key_lifetime: "{{ oauth_mcp_seed_key_lifetime }}"
+    timeout: "{{ oauth_mcp_seed_timeout }}"
+    validate_certs: "{{ oauth_mcp_seed_validate_certs }}"
+  register: oauth_mcp_seed_seeded
+  failed_when: false
+  no_log: true
+
+- name: Report what was checked, what was seeded and what became of the seeding key
+  ansible.builtin.debug:
+    msg: "{{ oauth_mcp_seed_seeded.report | default(['The module gave no report.'], true) }}"
+
+- name: Stop unless every token was checked and seeded and the seeding key is gone
+  ansible.builtin.assert:
+    that:
+      - oauth_mcp_seed_seeded.failure is defined
+      - oauth_mcp_seed_seeded.failure | length == 0
+      # A run that asked for no seeding key names none, and has none to be gone.
+      - >-
+        (oauth_mcp_seed_seeded.seeding_key | default('not said') | length == 0)
+        or (oauth_mcp_seed_seeded.seeding_key_gone | default(false) | bool)
+    fail_msg: >-
+      {{ oauth_mcp_seed_seeded.failure
+         | default(oauth_mcp_seed_seeded.msg | default('The module gave no result.'), true) }}
+    quiet: true

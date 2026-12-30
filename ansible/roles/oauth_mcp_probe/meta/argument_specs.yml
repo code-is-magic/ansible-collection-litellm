@@ -1,0 +1,95 @@
+---
+argument_specs:
+  main:
+    short_description: Call named tools of an upstream MCP server directly and report how each is refused.
+    description:
+      - Calls named tools of an MCP server that acts as a person, directly and past any gateway,
+        and reports the JSON-RPC error's code of each answer. A call that is refused for want of a
+        person's confirmation (C(-32021)) is so told apart from every other refusal that a gateway
+        shows as the same HTTP 400.
+      - The calls are real. Name tools and arguments that change nothing if they were ever
+        accepted. The role is for proving refusals.
+      - It never answers a request for confirmation.
+      - In check mode the token is redeemed, its account is checked and each upstream's tools are
+        listed. No call is sent, and the report says that nothing about a call was proved.
+      - Providers that rotate refresh tokens are not supported. A redeem that is answered with
+        another refresh token stops the play with nothing sent upstream.
+    options:
+      oauth_mcp_probe_credential:
+        type: dict
+        required: true
+        no_log: true
+        description:
+          - The OAuth 2.0 client and the person's refresh token the access token is redeemed
+            from. The caller reads each value from its own secret store.
+        options:
+          client_id:
+            type: str
+            required: true
+            description: The OAuth client's id.
+          client_secret:
+            type: str
+            required: true
+            no_log: true
+            description: The OAuth client's secret.
+          refresh_token:
+            type: str
+            required: true
+            no_log: true
+            description: The person's refresh token.
+          token_url:
+            type: str
+            required: true
+            description: The address where the refresh token is redeemed.
+          userinfo_url:
+            type: str
+            required: true
+            description: The address that says which account an access token belongs to.
+          account:
+            type: str
+            required: true
+            description:
+              - The account the token has to belong to. A token of another account stops the
+                play with nothing sent upstream.
+      oauth_mcp_probe_calls:
+        type: list
+        elements: dict
+        required: true
+        description: The calls to send, in order. At least one.
+        options:
+          name:
+            type: str
+            required: true
+            description: A label for the call in the report. No two calls have the same.
+          url:
+            type: str
+            required: true
+            description:
+              - The address of the upstream MCP server. C(https://), or C(http://) on a loopback
+                host.
+          tool:
+            type: str
+            required: true
+            description: The tool's name as the upstream lists it.
+          arguments:
+            type: dict
+            default: {}
+            description: The tool's arguments. Choose them so that an accepted call changes nothing.
+          expect:
+            type: raw
+            description:
+              - What counts as right. A JSON-RPC error's code such as C(-32021), or
+                C(input_required) with O(oauth_mcp_probe_elicitation=declared). Leave it out to
+                report the answer without judging it. An empty text is refused.
+      oauth_mcp_probe_elicitation:
+        type: str
+        choices: [none, declared]
+        description:
+          - How the client presents itself. V(none) declares no capability. V(declared) declares
+            form elicitation under MCP protocol 2026-07-28. The default is V(none).
+      oauth_mcp_probe_timeout:
+        type: int
+        description: Seconds to wait for each answer.
+      oauth_mcp_probe_validate_certs:
+        type: bool
+        description: Whether the certificates of the addresses are checked.

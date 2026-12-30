@@ -1057,11 +1057,23 @@ def _messages(reply):
     for text in MESSAGE.findall(str(reply.get("content") or "")):
         try:
             message = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
+            # No JSON, or JSON nested too deep to read: no message, and so no verdict from it.
             continue
         if isinstance(message, dict):
             found.append(message)
     return found
+
+
+def goes_on(reply):
+    """Whether the gateway's answer to tools/list says that it is not the whole list: a result
+    with a next cursor (``nextCursor``) that is not empty. The tools of such an answer are the
+    first page only."""
+    for message in _messages(reply):
+        result = message.get("result")
+        if isinstance(result, dict) and result.get("nextCursor") not in (None, ""):
+            return True
+    return False
 
 
 def tools_listed(reply):

@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: "code-is-magic"
+  description: Prove with the keys themselves what each reaches of the MCP servers that act as a person.
+  license: GPL-3.0-or-later
+  min_ansible_version: "2.19"
+  platforms:
+    - name: Debian
+      versions:
+        - all
+  galaxy_tags: [litellm, mcp, gateway, oauth]
+dependencies: []

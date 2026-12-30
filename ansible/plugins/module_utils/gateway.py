@@ -1,12 +1,25 @@
 # GNU General Public License v3.0+ (see https://www.gnu.org/licenses/gpl-3.0.txt)
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The requests the mcp_servers module sends to a LiteLLM gateway, and nothing else.
+"""The requests this collection's modules send to a LiteLLM gateway, and nothing else.
 
 Reads with the master key (the MCP servers, the access groups, one key by its id, the lists of
 organisations, of teams and of keys as the admin API serves them, each record with the permissions
 it has of its own, the toolsets), two additions with it (a server, an access group) and one question
-with a key of its own (the tools of one server). There is no request here that changes or deletes
-anything.
+with a key of its own (the tools of one server). That is all ``mcp_servers`` sends: none of its
+requests changes or deletes anything.
+
+Four more are for the servers that act as a person (``mcp_oauth_seed``, ``mcp_oauth_readback``):
+
+- ``mint_key`` adds a key (``POST /key/generate``, with the master key).
+- ``delete_key`` DELETES keys (``POST /key/delete``, with the master key): the keys it is given by
+  value or by name, and no other. It is the only request here that deletes.
+- ``store_credential`` CHANGES what the gateway holds: it stores, or replaces, the upstream OAuth
+  credential of one server for the user of the key it is asked with
+  (``POST /v1/mcp/server/{id}/oauth-user-credential``). It is the only request here that changes
+  a record that was there.
+- ``credential_route`` asks the same route with an empty body. A gateway that refuses the key
+  answers 401 or 403; one that wrongly admits it finds no credential in the body and refuses it
+  as invalid before it stores anything. So it writes nothing, whoever asks.
 
 The gateway gives its keys and its teams in pages, by a place in the list and not from one picture
 of it. ``_every`` stops on every sign that the list changed while it was read. One change it cannot
@@ -41,11 +54,17 @@ TEAM = "/team/info"
 ORGANISATIONS = "/organization/list"
 ORGANISATION = "/organization/info"
 TOOLSETS = "/v1/mcp/toolset"
+MINT = "/key/generate"
+DELETE = "/key/delete"
+CREDENTIAL = "/v1/mcp/server/%s/oauth-user-credential"
 # The most records the gateway gives in one page of its keys or its teams.
 PAGE = 100
 # More pages than this is not a list this collection reads to its end: it stops and says so.
 PAGES = 1000
 TOOLS_LIST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+# What reading an answer as JSON can raise: text that is no JSON, and JSON nested too deep to read.
+# AttributeError is for an answer that is JSON and not the object it has to be.
+UNREADABLE = (ValueError, RecursionError, AttributeError)
 
 
 class GatewayError(Exception):
@@ -108,6 +127,10 @@ class Gateway:
             ) from None
 
     def _admin(self, method, path, body=None, query=""):
+        if not self.master_key:
+            raise GatewayError(
+                "%s %s: not sent, no master key was given" % (method, path)
+            )
         return self._ask(
             method, path, {"Authorization": "Bearer %s" % self.master_key}, body, query
         )
@@ -118,7 +141,7 @@ class Gateway:
             raise GatewayError("GET %s: HTTP %s" % (path, status), status)
         try:
             return json.loads(text)
-        except ValueError:
+        except UNREADABLE:
             raise GatewayError("GET %s: the answer is not JSON" % path) from None
 
     def _every(self, path, query, field, counted, named):
@@ -274,7 +297,7 @@ class Gateway:
             raise GatewayError("GET %s: HTTP %s" % (KEY, status), status)
         try:
             info = json.loads(text).get("info")
-        except (ValueError, AttributeError):
+        except UNREADABLE:
             info = None
         if not isinstance(info, dict):
             raise GatewayError("GET %s: the answer does not describe a key" % KEY)
@@ -317,6 +340,61 @@ class Gateway:
         except GatewayError:
             return {"status": None, "content": ""}
         return {"status": status, "content": text}
+
+    def mint_key(self, body):
+        """Add one key, as ``body`` describes it, and give its value back. A ``GatewayError`` with
+        a 4xx status says the gateway refused and made none; any other leaves it unknown whether
+        a key was made. The value is in no error."""
+        status, text = self._admin("POST", MINT, body)
+        if status != OK:
+            raise GatewayError("POST %s: HTTP %s" % (MINT, status), status)
+        try:
+            value = json.loads(text).get("key")
+        except UNREADABLE:
+            value = None
+        if not isinstance(value, str) or not value:
+            raise GatewayError("POST %s: the answer does not hold a key" % MINT)
+        return value
+
+    def delete_key(self, value=None, alias=None):
+        """Delete the key with ``value``, or the key called ``alias`` when its value is not known.
+        The HTTP status of the answer: whether the key is gone is for the caller to prove."""
+        body = {"keys": [value]} if value else {"key_aliases": [alias]}
+        return self._admin("POST", DELETE, body)[0]
+
+    def _credential(self, server_id, key, body):
+        return self._ask(
+            "POST",
+            CREDENTIAL % urllib.parse.quote(server_id, safe=""),
+            {"Authorization": "Bearer %s" % key},
+            body,
+        )
+
+    def store_credential(self, server_id, key, credential):
+        """Store ``credential`` (a token and what refreshes it) as the upstream credential of the
+        server ``server_id`` for the user that ``key`` is of. The gateway must say that it holds
+        one: anything else is a ``GatewayError``, with a 4xx status when it refused outright."""
+        path = CREDENTIAL % server_id
+        status, text = self._credential(server_id, key, credential)
+        if status not in (OK, CREATED):
+            raise GatewayError("POST %s: HTTP %s" % (path, status), status)
+        try:
+            held = json.loads(text).get("has_credential")
+        except UNREADABLE:
+            held = None
+        if held is not True:
+            raise GatewayError(
+                "POST %s: the answer does not say that a credential is held" % path
+            )
+
+    def credential_route(self, server_id, key):
+        """The HTTP status the gateway answers ``key`` with on the credential route of the server
+        ``server_id``, asked with an empty body, or None when it did not answer. Nothing is
+        stored by it: see the top of this file."""
+        try:
+            return self._credential(server_id, key, {})[0]
+        except GatewayError:
+            return None
 
 
 def _is_count(value):

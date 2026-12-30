@@ -1,0 +1,16 @@
+---
+# The gateway's address, the keys and the servers have no default: the caller gives each
+# (meta/argument_specs.yml).
+
+# What the gateway says to a key that asks for a server it is not granted. A refusal counts only
+# when it holds one of these, whatever the case. These are LiteLLM v1.112.2's words; the second
+# is for a key that is bound to an agent.
+oauth_mcp_readback_access_denied_texts:
+  - not allowed to access the requested MCP servers
+  - is not available to this key
+
+# Seconds to wait for each answer of the gateway.
+oauth_mcp_readback_timeout: 30
+
+# Whether the gateway's certificate is checked, when its address is https://.
+oauth_mcp_readback_validate_certs: true

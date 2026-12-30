@@ -31,6 +31,18 @@ this collection depends on it:
 - A key that may not have a server is told so with an MCP error in an HTTP 200, in the same words
   whether it is not granted the server or the server is not there.
 
+- A server that acts as a person (OAuth authorization code) keeps a credential per user and
+  server. ``POST /v1/mcp/server/{id}/oauth-user-credential`` stores one for the user of the key
+  that asks, and takes no user: a key that does not exist is answered 401, one whose
+  ``allowed_routes`` leave the route out or whose own permissions leave the server out 403, and
+  one that is admitted with a body that holds no token 422, before anything is stored. A key
+  without ``allowed_routes`` is admitted to every route. ``tools/list`` of such a server answers
+  401 to a key that is granted it and whose user has no credential stored.
+- ``/key/generate`` makes a key for a user, with a lifetime, ``allowed_routes`` and permissions of
+  its own, and gives its value back once. ``/key/delete`` deletes keys by value or by name.
+- A server can be there "only in config": in the list under an id someone pinned, never added
+  through the API (``State.configure``).
+
 Where it is simpler than the real one: users, end users and agents are not kept at all (this
 collection does not look at them, and says so in every report), and the settings by which the real
 one narrows what a key gets from its team are not there.
@@ -50,6 +62,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import sys
 import threading
 import types
@@ -71,6 +84,16 @@ for _host in ("127.0.0.1", "localhost"):
 os.environ["no_proxy"] = os.environ["NO_PROXY"] = ",".join(_no_proxy)
 
 MASTER = "sk-made-up-master-key-000000000000"
+# The value of the n-th key the stand-in mints, and the user the agent keys are of.
+MINTED = "sk-made-up-minted-key-no-%04d-0000"
+OWNER = "owner-of-the-agent-keys"
+# JSON nested deeper than a reader goes: reading it raises RecursionError, not ValueError.
+TOO_DEEP = '{"a":' * 100000 + "1" + "}" * 100000
+CREDENTIAL_ROUTE = re.compile(r"/v1/mcp/server/([^/]+)/oauth-user-credential\Z")
+# A server that acts as a person, as a gateway's config.yaml declares it under a pinned id.
+PERSONAL = "example_mail"
+PERSONAL_ID = "pinned-id-of-example_mail"
+PERSONAL_TOOLS = ["search_threads", "get_thread"]
 SECRET = "made-up-client-secret-0000000000000000"
 KEYS = {
     "agent-one": "sk-made-up-key-of-agent-one-0000",
@@ -186,10 +209,14 @@ class State:
         self.instead = {}  # path -> what a GET of it is answered with, whatever the gateway has
         self.hides = set()  # what an answer leaves out: "team permissions", "key permissions",
         # "key permission ids", "key groups in the list", "team groups", "totals",
-        # "organisation permissions"; and what an answer is about another record:
+        # "organisation permissions", "key names" (in the list of keys); and what an answer is
+        # about another record:
         # "team info of another", "organisation info of another"
         self.redirects = {}  # (method, path) -> the address it sends the asker on to
-        self.breaks = {}  # (method, path) -> after doing it: "an error" or "no answer", in order
+        self.breaks = {}  # (method, path) -> after doing it: "an error", "no answer" or
+        # "too deep" (HTTP 200 with JSON nested deeper than a reader goes), in order
+        self.on_request = {}  # (method, path) -> called once when such a request has come, before
+        # anything is done with it; if it gives "no answer", the connection is closed without one
         self.calls = []  # (method, path without its query), in order
         self.addresses = []  # each request's path as it came, query included
         self.headers = []  # each request's headers, names in lowercase
@@ -206,6 +233,13 @@ class State:
         self.shows_key_groups = (
             True  # whether a key's own list of groups is in /key/info
         )
+        self.stored = {}  # (user, server id) -> the credential that user has for that server
+        self.minted = []  # the value of every key that was minted, in order
+        self.asked_to_mint = []  # the body of every request to mint a key
+        self.asked_to_delete = []  # the body of every request to delete keys
+        self.keeps_deleted_keys = False  # a delete is answered 200 and deletes nothing
+        self.holds_nothing = False  # a store is answered 200 and says no credential is held
+        self.leaks = {}  # server name -> tools it lists beside the ones it is allowed
 
     def writes(self):
         """The calls that were neither a GET nor a tools/list of a server."""
@@ -306,6 +340,52 @@ class State:
             **has,
         )
         return self.keys[token]
+
+    def configure(self, name=PERSONAL, server_id=PERSONAL_ID, allowed_tools=None):
+        """Put a server that acts as a person there as a gateway's config.yaml does: in the list
+        under a pinned id, never added through the API. Its record is given back."""
+        record = {
+            "server_id": server_id,
+            "server_name": name,
+            "alias": name,
+            "url": "https://%s.example.com/mcp" % name.replace("_", "-"),
+            "transport": "http",
+            "auth_type": "oauth2",
+            "oauth2_flow": "authorization_code",
+            "allowed_tools": list(
+                PERSONAL_TOOLS if allowed_tools is None else allowed_tools
+            ),
+            "mcp_access_groups": [],
+            "allow_all_keys": False,
+            "credentials": {"client_secret": SECRET},
+        }
+        self.servers.append(record)
+        return record
+
+    def owned(self, name, user=OWNER, routes=("/mcp",), servers=()):
+        """Make the key called ``name`` a key of ``user``, confined to ``routes`` (None: to
+        nothing) and granted ``servers`` by their ids. Its record is given back."""
+        row = self.keys[TOKENS[name]]
+        row["user_id"] = user
+        if routes is None:
+            row.pop("allowed_routes", None)
+        else:
+            row["allowed_routes"] = list(routes)
+        if servers:
+            self.permit(row, mcp_servers=list(servers))
+        return row
+
+    def personal(self):
+        """A gateway as the read-back wants it: one server that acts as a person, from config;
+        agent-one and agent-two are the owner's, confined to the MCP endpoint, and only agent-one
+        is granted the server; the owner has a credential stored. agent-three is left as it was,
+        but confined too."""
+        record = self.configure()
+        self.owned("agent-one", servers=[PERSONAL_ID])
+        self.owned("agent-two")
+        self.owned("agent-three", user=None)
+        self.stored[(OWNER, PERSONAL_ID)] = {"access_token": "made-up-stored-token"}
+        return record
 
     def regenerate(self, old, new):
         """Give the key with the value ``old`` the value ``new``, as the gateway regenerates one:
@@ -431,6 +511,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         state.calls.append((self.command, path))
         state.addresses.append(self.path)
         state.headers.append({name.lower(): value for name, value in self.headers.items()})
+        happens = state.on_request.pop((self.command, path), None)
+        if happens and happens() == "no answer":
+            self.close_connection = True
+            return None
         queued = state.fails.get((self.command, path))
         if queued:
             return self.say(queued.pop(0), {"error": "the stand-in was told to fail"})
@@ -446,6 +530,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             del self.said
             if how == "an error":
                 return self.say(500, {"error": "the stand-in failed after doing it"})
+            if how == "too deep":
+                return self.say(200, TOO_DEEP)
             self.close_connection = True
             return None
         return self.answer(state, path, query, body)
@@ -457,6 +543,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/mcp/"):
             return self.tools(path[len("/mcp/") :], body)
         bearer = self.headers.get("Authorization", "")
+        route = CREDENTIAL_ROUTE.match(path)
+        if route and self.command == "POST":
+            return self.credential(route.group(1), bearer[len("Bearer ") :], body)
         if bearer != "Bearer %s" % MASTER:
             # Real servers do this: quote back what they were sent.
             return self.said(401, {"error": "not the master key: %s" % bearer})
@@ -493,6 +582,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self.add_server(body)
         if call == ("POST", "/v1/access_group"):
             return self.add_group(body)
+        if call == ("POST", "/key/generate"):
+            return self.mint(body)
+        if call == ("POST", "/key/delete"):
+            return self.delete_keys(body)
         return self.said(405, {"error": "the stand-in knows no such call"})
 
     def paged(self, rows, asked, size, field, counted):
@@ -544,6 +637,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 del row["object_permission_id"]
             if "key groups in the list" in state.hides:
                 del row["access_group_ids"]
+            if "key names" in state.hides:
+                row["key_alias"] = None
             rows.append(row)
         if asked.get("return_full_object") != "true":
             rows = [row["token"] for row in rows]  # the real one's default: the ids alone
@@ -652,6 +747,86 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     )
         return self.said(201, self.with_keys(group))
 
+    def admitted(self, key, path):
+        """Whether ``key`` may ask ``path`` at all: a key without allowed_routes may ask any."""
+        routes = key.get("allowed_routes")
+        return not routes or any(path.startswith(route) for route in routes)
+
+    def credential(self, server_id, value, body):
+        """The credential route of one server, asked with the key ``value``."""
+        state = self.state
+        key = state.keys.get(hashlib.sha256(value.encode()).hexdigest())
+        if key is None:
+            return self.said(401, {"error": "no such key: %s" % value})
+        if not self.admitted(key, self.path.partition("?")[0]):
+            return self.said(403, {"error": "route not allowed for %s" % value})
+        named = (key.get("object_permission") or {}).get("mcp_servers") or []
+        there = [each for each in state.servers if each.get("server_id") == server_id]
+        if not there:
+            return self.said(404, {"error": "no such server, asked by %s" % value})
+        if named and server_id not in state._servers_of(named):
+            return self.said(403, {"error": "server not allowed for %s" % value})
+        if not isinstance(body, dict) or not body.get("access_token"):
+            # Admitted, and nothing to store: refused as invalid before anything is kept.
+            return self.said(422, {"detail": "access_token: field required (%s)" % value})
+        if not key.get("user_id"):
+            return self.said(400, {"error": "the key %s is of no user" % value})
+        if state.holds_nothing:
+            return self.said(200, {"server_id": server_id, "has_credential": False})
+        state.stored[(key["user_id"], server_id)] = body
+        return self.said(
+            200,
+            {
+                "server_id": server_id,
+                "has_credential": True,
+                "echo": "stored %s for %s" % (body.get("access_token"), value),
+            },
+        )
+
+    def mint(self, body):
+        state = self.state
+        state.asked_to_mint.append(body)
+        alias = body.get("key_alias")
+        if [each for each in state.keys.values() if each["key_alias"] == alias]:
+            return self.said(400, {"error": "a key of that name exists"})
+        value = MINTED % (len(state.minted) + 1)
+        state.minted.append(value)
+        row = state.key(
+            alias,
+            value,
+            user_id=body.get("user_id"),
+            allowed_routes=list(body.get("allowed_routes") or []),
+            models=list(body.get("models") or []),
+            duration=body.get("duration"),
+            metadata=body.get("metadata") or {},
+        )
+        if body.get("object_permission"):
+            state.permit(row, **body["object_permission"])
+        token = hashlib.sha256(value.encode()).hexdigest()
+        return self.said(
+            200, {"key": value, "token": token, "key_alias": alias, "key_name": value}
+        )
+
+    def delete_keys(self, body):
+        state = self.state
+        state.asked_to_delete.append(body)
+        found = [
+            token
+            for token, row in state.keys.items()
+            if token
+            in [
+                hashlib.sha256(each.encode()).hexdigest()
+                for each in body.get("keys") or []
+            ]
+            or row["key_alias"] in (body.get("key_aliases") or [])
+        ]
+        if not found:
+            return self.said(404, {"error": "no such key: %s" % json.dumps(body)})
+        if not state.keeps_deleted_keys:
+            for token in found:
+                del state.keys[token]
+        return self.said(200, {"deleted_keys": body.get("keys") or found})
+
     def tools(self, name, body):
         state = self.state
         value = self.headers.get("x-litellm-api-key", "")[len("Bearer ") :]
@@ -659,9 +834,24 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         there = [each for each in state.servers if each.get("server_name") == name]
         if token not in state.keys:
             return self.say(401, {"error": "no such key: %s" % value})
+        if not self.admitted(state.keys[token], self.path.partition("?")[0]):
+            return self.say(403, {"error": "route not allowed for %s" % value})
         held = state.reaches(token, name)
         if state.serves == "broken":
             return self.say(502, "the stand-in's upstream is down", "text/plain")
+        personal = there and there[0].get("oauth2_flow") == "authorization_code"
+        if personal and held and state.serves == "the granted":
+            # A server that acts as a person: the tools come from upstream with the credential of
+            # the calling key's user, and without one the gateway has nothing to ask with.
+            user = state.keys[token].get("user_id")
+            if (user, there[0]["server_id"]) not in state.stored:
+                return self.say(401, {"error": "no credential stored for %s" % value})
+            listed = list(there[0].get("allowed_tools") or ["anything"])
+            listed += state.leaks.get(name) or []
+            tools = [{"name": "%s-%s" % (name, each)} for each in listed]
+            return self.stream(
+                {"jsonrpc": "2.0", "id": body["id"], "result": {"tools": tools}}
+            )
         if there and state.serves != "nobody" and (held or state.serves == "anyone"):
             tools = [{"name": "%s-list_things" % name}, {"name": "%s-get_thing" % name}]
             return self.stream(
@@ -768,6 +958,11 @@ def kit():
         NAME=NAME,
         GROUP=GROUP,
         VALUES=VALUES,
+        MINTED=MINTED,
+        OWNER=OWNER,
+        PERSONAL=PERSONAL,
+        PERSONAL_ID=PERSONAL_ID,
+        PERSONAL_TOOLS=PERSONAL_TOOLS,
         DENIED=DENIED,
         DISCOVERED=DISCOVERED,
         ALL_SERVERS=ALL_SERVERS,
