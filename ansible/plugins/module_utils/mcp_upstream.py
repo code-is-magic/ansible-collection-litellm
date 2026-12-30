@@ -26,7 +26,6 @@ or the kind of failure. Never an answer's body, a header or a token.
 
 from __future__ import annotations
 
-import http.client
 import json
 import re
 import time
