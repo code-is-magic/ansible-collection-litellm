@@ -220,6 +220,11 @@ secrets stay as they are, and nothing already released is published again.
 
 ### When a release fails
 
+The Galaxy job has three minutes, including one upload of up to 45 seconds and up to 60 seconds
+of import polling. If it times out, wait for Galaxy to recover, then **Re-run failed jobs** on
+the same commit. The job checks the published digest first in case the upload already succeeded.
+GitHub and OpenArtifact can finish independently.
+
 The same commit always builds the same bytes, and nothing published is ever replaced, so running again is
 safe. **Re-run failed jobs** runs only what is missing; **Re-run all jobs** also compares what is there.
 GitHub offers both for 30 days after the first run. After that, release the next version.
@@ -230,7 +235,7 @@ GitHub offers both for 30 days after the first run. After that, release the next
 | The build's files are gone (the repo keeps artifacts for less than 30 days) | **Re-run all jobs** on that same run |
 | "the draft of ... holds other files" | delete that draft, which nobody could see, and re-run |
 | Galaxy refused or could not import the tarball | mend the key or the namespace and re-run; for the collection's own fault, release the next version |
-| "is published with other files", "Galaxy serves ..., this commit builds ..." | release the next version |
+| "is published with other files", "Galaxy serves a different digest" | release the next version |
 | A later merge warns that the version is missing somewhere | re-run the run of the commit its tag is at, or release the next version |
 | `immutable-release` failed | nothing for this version; `make repo-apply` covers the next |
 
@@ -326,3 +331,12 @@ development needs stays out. In `ansible/` there is nothing to name: everything 
   that never merges itself. Rules of your own go in `renovate.json` (docs/template/core.md).
 - A gate's finding is fixed in the role. A `devkit.toml` holds facts about the collection, not
   switches; `.disclose-allow` is for a fixture that cannot be written with a reserved example.
+
+## Files without an ownership header
+
+Every other file of this stack says in its first lines whose it is ([core.md](core.md) has the words).
+These can't say it themselves:
+
+| Files | Owner | Why there is no header |
+| --- | --- | --- |
+| `ansible/.python-version` | owned | one version, read by several tools |
