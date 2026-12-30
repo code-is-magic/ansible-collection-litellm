@@ -81,6 +81,10 @@ whatever the play's hosts are: the person's browser is there, and one port takes
 Where the client's id, its secret and the account's address come from is yours to decide: the
 role never looks a secret up itself.
 
+Once the token is in your store, [`oauth_mcp_seed`](../oauth_mcp_seed/README.md) checks it again
+and puts it in the gateway, and [`oauth_mcp_readback`](../oauth_mcp_readback/README.md) proves
+what each key then reaches.
+
 ### Keeping the token
 
 After the role, two facts are set, and only when everything asked for was seen:

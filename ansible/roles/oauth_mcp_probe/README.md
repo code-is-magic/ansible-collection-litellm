@@ -33,8 +33,8 @@ is so told apart from every other 400.
 
 ## Usage
 
-Run it on a host that can reach the upstream. The caller supplies every value; the role reads none
-from anywhere itself.
+Run it on a host that can reach the upstream and the token and userinfo addresses of its
+authorization server. The caller supplies every value; the role reads none from anywhere itself.
 
 ```yaml
 - name: Prove what the upstream refuses
@@ -100,6 +100,11 @@ Neither of the first two has a default: the caller gives each.
 | `userinfo_url` | What says which account an access token belongs to (its `email`). |
 | `account` | The account the token has to belong to. Compared without regard to case, never printed. |
 
+Both addresses must be `https://`, or `http://` on a loopback host. The account is the `email` of
+the userinfo answer, and it counts only when the answer says `email_verified` is true (the boolean,
+or the text `"true"`). An answer that says anything else, or has no `email_verified` at all, stops
+the play with nothing sent upstream: the account cannot be read.
+
 Each entry of `oauth_mcp_probe_calls`:
 
 | Field | Required | What it is |
@@ -164,6 +169,12 @@ made. Look at what it changed before you run the role again.
 
 The play reports `changed` when an upstream took at least one call (a result came that did not
 ask for input).
+
+The role sets no fact. What the module returned is in `oauth_mcp_probe_probed`, which the role
+registers: `report` (the lines above), `failure` (empty when every call was answered as expected)
+and `calls`, with for each call its `name`, `tool`, `made`, `verdict`, `http_status`,
+`jsonrpc_code`, `is_error`, `result_type` and `input_requested`. It holds no token and nothing a
+tool gave back.
 
 ### With `--check`
 

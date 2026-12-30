@@ -26,6 +26,9 @@ again whenever a key or a grant changes.
 
 ## Usage
 
+Run it on the gateway's own host, against the gateway's loopback address, or on any host that
+reaches the gateway over `https://`.
+
 ```yaml
 - name: Read back what each agent key reaches
   hosts: gateway
@@ -98,6 +101,11 @@ Read back with the keys themselves: nothing was written, in check mode or out of
 
 A line that begins `WRONG:` is a failure, and the play stops after the report with every one of
 them in its message. A failure names the key, by the name you gave it, and the server.
+
+The role sets no fact. What the module returned is in `oauth_mcp_readback_read`, which the role
+registers, and it holds no value: `report` (the lines above), `failure` (empty when nothing was
+wrong), `proved` (whether every key was judged against every server and nothing was wrong) and
+`tools` (the tools each granted key listed, by the server's name and then the key's).
 
 | The line says | What it means | What to do |
 | --- | --- | --- |

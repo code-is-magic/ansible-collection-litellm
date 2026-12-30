@@ -2,13 +2,16 @@
 # CHANGELOG.md section) to release; a push to main with an unreleased version publishes it.
 namespace: richard_lynch
 name: litellm
-version: 1.0.1
+version: 1.1.0
 readme: README.md
 authors:
   - "code-is-magic"
 description: >-
   LiteLLM gateway roles for Ansible estates: register MCP servers in a gateway and grant each to
-  named keys, additively, with a check mode that writes nothing and a proof of each grant.
+  named keys, additively, with a check mode that writes nothing and a proof of each grant. For MCP
+  servers that act as a person: get a refresh token from that person's consent, check its account
+  and scopes and seed it in the gateway, prove what each key reaches, and probe how an upstream
+  refuses a call.
 license:
   - GPL-3.0-or-later
 tags:
@@ -16,6 +19,7 @@ tags:
   - litellm
   - mcp
   - gateway
+  - oauth
 dependencies: {}
 repository: https://github.com/code-is-magic/ansible-collection-litellm
 documentation: https://github.com/code-is-magic/ansible-collection-litellm/blob/main/ansible/README.md

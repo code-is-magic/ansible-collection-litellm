@@ -19,11 +19,15 @@ user of the key that calls. This role puts a token you already hold there, and c
 - **Fails closed.** A check that could not be made is a failure, never a skip.
 
 It never registers or changes a server. A server is declared in the gateway's `config.yaml` or
-added through its API by other tooling. Getting the refresh token in the first place is the
-consent role's job, and proving what each key then reaches is
+added through its API by other tooling. Getting the refresh token in the first place is
+[`oauth_consent`](../oauth_consent/README.md)'s job, and proving what each key then reaches is
 [`oauth_mcp_readback`](../oauth_mcp_readback/README.md)'s.
 
 ## Usage
+
+Run it on the gateway's own host, against the gateway's loopback address, or on any host that
+reaches the gateway over `https://`. That host also has to reach the OAuth server's token and
+userinfo addresses.
 
 ```yaml
 - name: Seed the token for the user who owns the agent keys
@@ -91,6 +95,11 @@ Each entry of `oauth_mcp_seed_credentials` has `client_id`, `client_secret`, `re
 and `account` (the account the token must belong to, compared with the `email` userinfo gives,
 without regard to case). All six are required. Both addresses must be `https://`, or `http://` on
 a loopback host. Several servers may name one credential: it is redeemed once.
+
+The `email` counts only when the userinfo answer says `email_verified` is true (the boolean, or
+the text `"true"`). An answer that says anything else, or has no `email_verified` at all, fails
+the play: the account could not be established. A provider that never sends the claim cannot be
+used with this role.
 
 ## What a run does, in order
 
@@ -199,6 +208,14 @@ A seed is a real write: an apply stores each credential again and reports change
 ```
 
 A line that begins `REFUSED:` or `WRONG:` is a failure, and the play stops after the report.
+
+### What it returns
+
+The role sets no fact. What the module returned is in `oauth_mcp_seed_seeded`, which the role
+registers, and it holds no value: `report` (the lines above), `failure` (empty when all went
+well), `seeded` (the names of the servers a credential was stored for), `would_seed` (the same
+for a look with `--check`), `seeding_key` (the key's name, never its value) and
+`seeding_key_gone`.
 
 | The failure says | What to do |
 | --- | --- |
