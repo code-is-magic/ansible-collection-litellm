@@ -465,7 +465,6 @@ def test_tells_the_code_the_verdict_on_every_kind_of_answer(expect, outcome, ver
     "value, read",
     [
         (None, None),
-        ("", None),
         (-32021, -32021),
         ("-32021", -32021),
         (" -32602 ", -32602),
@@ -476,7 +475,9 @@ def test_tells_the_code_what_may_be_expected(value, read):
     assert mcp_upstream.expected(value) == read
 
 
-@pytest.mark.parametrize("value", [True, "refused", "32021.0", 1.5, [], {}, "-"])
+@pytest.mark.parametrize(
+    "value", [True, "refused", "32021.0", 1.5, [], {}, "-", "", "  "]
+)
 def test_tells_the_code_what_may_not_be_expected(value):
     with pytest.raises(ValueError):
         mcp_upstream.expected(value)

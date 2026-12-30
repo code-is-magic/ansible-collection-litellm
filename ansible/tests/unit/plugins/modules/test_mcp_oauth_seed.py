@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import signal
 
 import pytest
 from ansible.module_utils.testing import patch_module_args
@@ -194,7 +195,7 @@ def test_seeds_two_servers_of_two_credentials_each_with_its_own_token(
         {
             "name": "example_files",
             "server_id": "pinned-id-of-example_files",
-            "allowed_tools": [],
+            "allowed_tools": ["read_file"],
             "scopes": [WRITE],
             "credential": "files",
         }
@@ -340,7 +341,8 @@ def test_checks_before_it_seeds_a_refresh_token_the_oauth_server_refuses_fails(
     assert result["problems"][0].startswith("credential mail: ")
     assert "invalid_grant" in result["problems"][0]
     assert result["failure"].startswith(
-        "A token could not be checked or is not the expected account's, and nothing was asked"
+        "A token could not be checked, was replaced when it was redeemed or is not the expected"
+        " account's, and nothing was asked"
         " of the gateway"
     )
     assert stand_in.state.calls == []
@@ -513,7 +515,7 @@ def test_always_deletes_the_key_a_delete_that_errors_after_deleting_passes_by_th
     assert (
         "seeding key %s: gone. The gateway did not confirm the delete (HTTP 500) (presented once"
         " more: HTTP 401), so the gateway's list of keys was read with the master key, and it"
-        " shows no key of that name" % result["seeding_key"]
+        " shows no key of that name or with its id" % result["seeding_key"]
     ) in result["report"]
     assert no_key_is_left(state)
 
@@ -537,7 +539,7 @@ def test_always_deletes_the_key_a_proof_nobody_answers_is_made_up_for_by_the_lis
     assert (
         "seeding key %s: gone. The key could not be presented once more (no answer) (presented"
         " once more: nothing), so the gateway's list of keys was read with the master key, and"
-        " it shows no key of that name" % result["seeding_key"]
+        " it shows no key of that name or with its id" % result["seeding_key"]
     ) in result["report"]
     # And when that list cannot be read either, nothing says the key is gone: the run fails.
     state.fails[KEYS] = [500]
@@ -770,8 +772,9 @@ def test_keeps_values_out_of_sight_the_seeding_key_goes_to_the_gateway_and_nowhe
 
 
 def test_keeps_values_out_of_sight_the_module_marks_its_values_and_fails_with_its_own_words(
-    stand_in, kit, oauth_stand_in, capsys
+    stand_in, kit, oauth_stand_in, capsys, monkeypatch
 ):
+    monkeypatch.setattr(mcp_oauth_seed.signal, "signal", lambda *args: None)
     stand_in.state.configure()
     spec = mcp_oauth_seed.argument_spec()
     for name in ("master_key", "credentials"):
@@ -800,3 +803,270 @@ def test_keeps_values_out_of_sight_the_module_marks_its_values_and_fails_with_it
     assert json.loads(printed)["would_seed"] == ["example_mail"]
     for value in secret_values(stand_in, kit, oauth_stand_in):
         assert value not in printed
+
+
+# ---- review round 1 (https://github.com/code-is-magic/ansible-collection-litellm/issues/12) ----
+
+
+def nothing_reached_the_gateway(state):
+    return state.calls == [] and state.stored == {} and state.minted == []
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_checks_before_it_seeds_a_refresh_token_the_oauth_server_replaces_stops_before_the_gateway(
+    stand_in, kit, oauth_stand_in, check
+):
+    # F1: the seed stored the token that had just stopped working, and said it had worked.
+    state = stand_in.state
+    state.configure()
+    oauth_stand_in.state.rotates = "new"
+    result = carried_out(stand_in, kit, oauth_stand_in, check=check)
+    (replacement,) = oauth_stand_in.state.refresh_tokens
+    assert replacement not in json.dumps(result)
+    assert result["problems"] == ["credential mail: %s" % mcp_oauth_seed.oauth.ROTATED]
+    assert "Providers that rotate refresh tokens are not supported" in result["failure"]
+    assert (
+        "https://github.com/code-is-magic/ansible-collection-litellm/issues/13"
+        in result["failure"]
+    )
+    assert "nothing was asked of the gateway" in result["failure"]
+    assert nothing_reached_the_gateway(state)
+    assert (result["changed"], result["seeded"], result["would_seed"]) == (False, [], [])
+    # The account is not asked for either: one request, the redeem.
+    assert oauth_stand_in.state.calls == [("POST", "/token")]
+
+
+def test_seeds_with_a_refresh_token_the_oauth_server_carries_back_unchanged(
+    stand_in, kit, oauth_stand_in
+):
+    # F1: the same token back is no rotation.
+    state = stand_in.state
+    state.configure()
+    oauth_stand_in.state.rotates = "same"
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["failure"] == "", result["failure"]
+    assert (
+        state.stored[(kit.OWNER, kit.PERSONAL_ID)]["refresh_token"]
+        == fake_oauth.REFRESH
+    )
+
+
+def test_always_deletes_the_key_a_mint_answer_too_deep_to_read_is_deleted_by_its_name(
+    stand_in, kit, oauth_stand_in
+):
+    # F2: RecursionError left the run by the top, and the key the gateway had made stayed.
+    state = stand_in.state
+    state.configure()
+    state.breaks[MINT] = ["too deep"]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    name = result["seeding_key"]
+    assert state.asked_to_delete == [{"key_aliases": [name]}]
+    assert no_key_is_left(state)
+    assert result["problems"] == [
+        "the gateway did not confirm making the seeding key %s (POST /key/generate: the answer"
+        " does not hold a key); no key of that name is listed now" % name
+    ]
+    assert "The module failed" not in result["failure"]
+    assert state.calls == [SERVERS, MINT, DELETE, KEYS]
+
+
+def test_always_deletes_the_key_an_error_nobody_expected_while_minting_still_deletes_by_name(
+    stand_in, kit, oauth_stand_in, monkeypatch
+):
+    # F2: after the mint request was sent, no exception of any kind leaves without the delete.
+    state = stand_in.state
+    state.configure()
+    mint = mcp_oauth_seed.Gateway.mint_key
+
+    def broken(self, body):
+        mint(self, body)
+        raise RuntimeError("made-up error that quotes %s" % state.minted[0])
+
+    monkeypatch.setattr(mcp_oauth_seed.Gateway, "mint_key", broken)
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    name = result["seeding_key"]
+    assert state.asked_to_delete == [{"key_aliases": [name]}]
+    assert no_key_is_left(state)
+    assert result["problems"] == [
+        "the gateway did not confirm making the seeding key %s (POST /key/generate:"
+        " RuntimeError); no key of that name is listed now" % name
+    ]
+    assert (result["seeded"], state.stored) == ([], {})
+
+
+def test_always_deletes_the_key_a_list_of_keys_too_deep_to_read_is_no_proof_of_anything(
+    stand_in, kit, oauth_stand_in
+):
+    # F2: the same pattern where the list of keys is read.
+    state = stand_in.state
+    state.configure()
+    state.breaks[MINT] = ["an error"]
+    state.breaks[KEYS] = ["too deep"]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    wrong = not_deleted(result, state)
+    assert "the gateway's list of keys could not be read" in wrong
+    assert "The module failed" not in result["failure"]
+
+
+def test_always_deletes_the_key_a_store_answer_too_deep_to_read_is_not_confirmed_and_the_key_goes(
+    stand_in, kit, oauth_stand_in
+):
+    # F2: the same pattern where a store's answer is read.
+    state = stand_in.state
+    state.configure()
+    state.breaks[STORE] = ["too deep"]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert "did not confirm storing its credential" in result["failure"]
+    assert "The module failed" not in result["failure"]
+    assert result["seeding_key_gone"] is True
+    assert no_key_is_left(state)
+
+
+def unanswered_proof(monkeypatch):
+    """The deleted key is presented, and the answer is lost: the list of keys has to say."""
+    route = mcp_oauth_seed.Gateway.credential_route
+
+    def unanswered(self, server_id, key):
+        route(self, server_id, key)
+
+    monkeypatch.setattr(mcp_oauth_seed.Gateway, "credential_route", unanswered)
+
+
+def test_always_deletes_the_key_a_key_that_is_left_and_listed_without_its_name_is_found_by_its_id(
+    stand_in, kit, oauth_stand_in, monkeypatch
+):
+    # F3: "no row of this name" passed for gone, and the key was there under no name.
+    state = stand_in.state
+    state.configure()
+    state.keeps_deleted_keys = True
+    state.hides.add("key names")
+    unanswered_proof(monkeypatch)
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    wrong = not_deleted(result, state)
+    assert (
+        "the gateway's list of keys still shows it, by its id and without its name"
+        in wrong
+    )
+    assert not no_key_is_left(state)
+
+
+def test_always_deletes_the_key_other_keys_without_a_name_do_not_fail_a_key_ruled_out_by_its_id(
+    stand_in, kit, oauth_stand_in, monkeypatch
+):
+    # F3: other keys have no name, and rightly. The id rules this one out.
+    state = stand_in.state
+    state.configure()
+    state.hides.add("key names")
+    unanswered_proof(monkeypatch)
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["failure"] == "", result["failure"]
+    assert result["seeding_key_gone"] is True
+    assert state.calls[-1] == KEYS
+    assert no_key_is_left(state)
+
+
+def test_always_deletes_the_key_a_mint_nobody_confirmed_is_not_gone_by_a_list_with_nameless_keys(
+    stand_in, kit, oauth_stand_in
+):
+    # F3: without the key's value there is its name alone, and a row without a name proves nothing.
+    state = stand_in.state
+    state.configure()
+    state.breaks[MINT] = ["an error"]
+    state.keeps_deleted_keys = True
+    state.hides.add("key names")
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    wrong = not_deleted(result, state)
+    assert "the gateway's list of keys holds a key without a name" in wrong
+    assert not no_key_is_left(state)
+
+
+@pytest.mark.parametrize("tool_scopes", [{}, {"search_threads": [READ]}])
+def test_checks_before_it_seeds_a_server_without_allowed_tools_is_refused_and_nobody_is_asked(
+    stand_in, kit, oauth_stand_in, tool_scopes
+):
+    # F4: with no allowed tool and a mapping of {}, the scope check passed with nothing checked.
+    state = stand_in.state
+    state.configure()
+    given = params(kit, stand_in.url, oauth_stand_in)
+    given["servers"][0]["allowed_tools"] = []
+    result = carried_out(
+        stand_in,
+        kit,
+        oauth_stand_in,
+        servers=given["servers"],
+        tool_scopes={kit.PERSONAL: tool_scopes},
+    )
+    assert result["problems"] == [
+        "server example_mail: allowed_tools is empty, so the scope of no tool of it can be"
+        " checked: name the tools the gateway serves of it"
+    ]
+    assert nothing_reached_the_gateway(state)
+    assert oauth_stand_in.state.calls == []
+    spec = mcp_oauth_seed.argument_spec()["servers"]["options"]["allowed_tools"]
+    assert spec["required"] is True and "default" not in spec
+
+
+def test_always_deletes_the_key_a_run_that_is_ended_from_outside_while_it_stores_still_deletes(
+    stand_in, kit, oauth_stand_in, monkeypatch
+):
+    # F7: SIGTERM between the mint and the delete left the key.
+    state = stand_in.state
+    state.configure()
+    run = mcp_oauth_seed.Run(params(kit, stand_in.url, oauth_stand_in), False)
+    monkeypatch.setattr(
+        mcp_oauth_seed.Gateway,
+        "store_credential",
+        lambda *_args: run.ended(signal.SIGTERM),
+    )
+    result = mcp_oauth_seed.carried_out(run)
+    assert "ended from outside (signal %d)" % signal.SIGTERM in result["failure"]
+    assert DELETE in state.calls
+    assert result["seeding_key_gone"] is True
+    assert no_key_is_left(state)
+    assert (result["seeded"], state.stored) == ([], {})
+
+
+def test_always_deletes_the_key_a_signal_that_comes_while_the_key_is_deleted_does_not_stop_the_delete(
+    stand_in, kit, oauth_stand_in, monkeypatch
+):
+    # F7: once the cleanup runs, a signal is noted and the cleanup goes on to its end.
+    state = stand_in.state
+    state.configure()
+    run = mcp_oauth_seed.Run(params(kit, stand_in.url, oauth_stand_in), False)
+    delete = mcp_oauth_seed.Gateway.delete_key
+
+    def interrupted(self, value=None, alias=None):
+        run.ended(signal.SIGHUP)
+        return delete(self, value=value, alias=alias)
+
+    monkeypatch.setattr(mcp_oauth_seed.Gateway, "delete_key", interrupted)
+    result = mcp_oauth_seed.carried_out(run)
+    assert result["seeding_key_gone"] is True
+    assert no_key_is_left(state)
+    assert (
+        "ended from outside (signal %d) while the seeding key was deleted"
+        % signal.SIGHUP
+    ) in result["failure"]
+
+
+def test_always_deletes_the_key_the_module_takes_sigterm_and_sighup_for_the_length_of_the_run(
+    stand_in, kit, oauth_stand_in, capsys, monkeypatch
+):
+    # F7: as the module is run, both signals end in Run.ended and not in the default action.
+    stand_in.state.configure()
+    taken = {}
+    monkeypatch.setattr(
+        mcp_oauth_seed.signal,
+        "signal",
+        lambda signum, handler: taken.update({signum: handler}),
+    )
+    with patch_module_args(
+        dict(params(kit, stand_in.url, oauth_stand_in), _ansible_check_mode=True)
+    ):
+        with pytest.raises(SystemExit):
+            mcp_oauth_seed.main()
+    capsys.readouterr()
+    assert sorted(taken) == sorted([signal.SIGTERM, signal.SIGHUP])
+    with pytest.raises(mcp_oauth_seed.Stop) as stopped:
+        taken[signal.SIGTERM](signal.SIGTERM, None)
+    assert "ended from outside" in str(stopped.value)

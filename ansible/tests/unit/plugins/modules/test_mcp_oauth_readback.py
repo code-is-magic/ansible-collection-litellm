@@ -421,3 +421,23 @@ def test_keeps_values_out_of_sight_the_module_itself_marks_the_keys_and_fails_wi
     assert (
         basic.AnsibleModule
     )  # the module is a real AnsibleModule, run by its own main()
+
+
+def test_fails_closed_a_list_of_tools_nested_too_deep_to_read_is_a_failure_in_the_modules_words(
+    stand_in, kit, monkeypatch
+):
+    # F2 of review round 1: json.loads raises RecursionError for it, which is no ValueError.
+    stand_in.state.personal()
+    nested = '{"a":' * 100000 + "1" + "}" * 100000
+    monkeypatch.setattr(
+        mcp_oauth_readback.Gateway,
+        "tools_list",
+        lambda *_args: {"status": 200, "content": "data: %s\n\n" % nested},
+    )
+    result = carried_out(stand_in, kit)
+    assert "The module failed" not in result["failure"]
+    assert result["problems"][0] == (
+        "key agent-one is granted example_mail and lists no tool of it (HTTP 200), so what it"
+        " reaches is not seen"
+    )
+    assert len(result["problems"]) == 3

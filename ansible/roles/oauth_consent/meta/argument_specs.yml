@@ -96,8 +96,8 @@ argument_specs:
         default: []
         description:
           - The MCP servers the token is for, each with its C(name) and its C(allowed_tools) (the
-            tools the gateway serves; empty or missing means all of them). Any other field of a
-            server is ignored.
+            tools the gateway serves; at least one, a server without them is refused). Any other
+            field of a server is ignored.
           - With servers given, the scopes asked for, and then the scopes granted, must cover every
             tool each server serves by O(oauth_consent_tool_scopes).
       oauth_consent_tool_scopes:

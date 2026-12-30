@@ -62,6 +62,9 @@ PAGE = 100
 # More pages than this is not a list this collection reads to its end: it stops and says so.
 PAGES = 1000
 TOOLS_LIST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+# What reading an answer as JSON can raise: text that is no JSON, and JSON nested too deep to read.
+# AttributeError is for an answer that is JSON and not the object it has to be.
+UNREADABLE = (ValueError, RecursionError, AttributeError)
 
 
 class GatewayError(Exception):
@@ -138,7 +141,7 @@ class Gateway:
             raise GatewayError("GET %s: HTTP %s" % (path, status), status)
         try:
             return json.loads(text)
-        except ValueError:
+        except UNREADABLE:
             raise GatewayError("GET %s: the answer is not JSON" % path) from None
 
     def _every(self, path, query, field, counted, named):
@@ -294,7 +297,7 @@ class Gateway:
             raise GatewayError("GET %s: HTTP %s" % (KEY, status), status)
         try:
             info = json.loads(text).get("info")
-        except (ValueError, AttributeError):
+        except UNREADABLE:
             info = None
         if not isinstance(info, dict):
             raise GatewayError("GET %s: the answer does not describe a key" % KEY)
@@ -347,7 +350,7 @@ class Gateway:
             raise GatewayError("POST %s: HTTP %s" % (MINT, status), status)
         try:
             value = json.loads(text).get("key")
-        except (ValueError, AttributeError):
+        except UNREADABLE:
             value = None
         if not isinstance(value, str) or not value:
             raise GatewayError("POST %s: the answer does not hold a key" % MINT)
@@ -377,7 +380,7 @@ class Gateway:
             raise GatewayError("POST %s: HTTP %s" % (path, status), status)
         try:
             held = json.loads(text).get("has_credential")
-        except (ValueError, AttributeError):
+        except UNREADABLE:
             held = None
         if held is not True:
             raise GatewayError(

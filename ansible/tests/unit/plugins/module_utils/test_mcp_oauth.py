@@ -527,3 +527,63 @@ def test_matrix_every_failure_is_in_the_report_as_wrong_and_nothing_is_passed_ov
     assert len(judged["problems"]) == 8
     assert judged["report"] == ["WRONG: %s" % each for each in judged["problems"]]
     assert judged["tools"] == {"example_mail": {}, "example_files": {}}
+
+
+# ---- review round 1 (https://github.com/code-is-magic/ansible-collection-litellm/issues/12) ----
+
+
+@pytest.mark.parametrize("allowed", [[], None, [""], "all"])
+def test_declaration_a_seed_needs_the_tools_of_every_server(allowed):
+    # F4: a server without its tools had nothing checked and passed.
+    assert seed_problems([seeded(allowed_tools=allowed)]) == [
+        "server example_mail: allowed_tools is empty, so the scope of no tool of it can be"
+        " checked: name the tools the gateway serves of it"
+    ]
+
+
+def more(reply, cursor="made-up-cursor"):
+    """``reply``, a list of tools, as the first page of a longer list."""
+    message = json.loads(reply["content"].partition("data: ")[2])
+    message["result"]["nextCursor"] = cursor
+    return {"status": 200, "content": "data: %s\n\n" % json.dumps(message)}
+
+
+def judged(reply):
+    return mcp_oauth.judge(
+        [read()], ["agent-one"], {("agent-one", "example_mail"): reply}, {}
+    )
+
+
+def test_read_back_a_first_page_of_tools_is_not_the_whole_list_and_cannot_be_judged():
+    # F5: a tool outside the allow-list on a later page was never seen, and the key passed.
+    whole = judged(lists("example_mail-search_threads"))
+    assert whole["problems"][:-1] == []
+    first = judged(more(lists("example_mail-search_threads")))
+    assert first["problems"][0] == (
+        "key agent-one and example_mail could not be judged: the gateway's answer says that"
+        " there are more tools than it lists (a next cursor), and only a whole list shows that"
+        " every tool is in the allow-list"
+    )
+    assert not [line for line in first["report"] if "all in its allow-list" in line]
+
+
+def test_read_back_a_tool_outside_the_allow_list_on_a_first_page_is_said_as_that():
+    first = judged(more(lists("example_mail-search_threads", "example_mail-send")))
+    assert first["problems"][0] == (
+        "key agent-one lists tools of example_mail outside its allow-list: send"
+    )
+
+
+@pytest.mark.parametrize("cursor", [None, ""])
+def test_read_back_an_empty_cursor_says_the_list_is_whole(cursor):
+    whole = judged(more(lists("example_mail-search_threads"), cursor))
+    assert [line for line in whole["report"] if "all in its allow-list" in line]
+
+
+def test_read_back_an_answer_nested_too_deep_to_read_cannot_be_judged():
+    # F2: json.loads raises RecursionError for it, which left the module as a traceback.
+    nested = '{"a":' * 100000 + "1" + "}" * 100000
+    deep = {"status": 200, "content": "data: %s\n\n" % nested}
+    assert judged(deep)["problems"][0].startswith(
+        "key agent-one is granted example_mail and lists no tool of it (HTTP 200)"
+    )

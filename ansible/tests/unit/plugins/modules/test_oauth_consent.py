@@ -476,6 +476,17 @@ def test_refuses_when_userinfo_cannot_be_read(oauth_stand_in, tmp_path, how, pro
             {"servers": [{"name": "example_tools", "allowed_tools": "all"}]},
             "servers: the allowed_tools of example_tools is not a list of names",
         ),
+        (
+            # F4 of review round 1: a server without its tools had nothing checked and passed.
+            {"servers": [{"name": "example_tools", "allowed_tools": []}]},
+            "servers: the allowed_tools of example_tools is empty, so the scope of no tool of it"
+            " can be checked: name the tools the gateway serves of it",
+        ),
+        (
+            {"servers": [{"name": "example_tools"}], "tool_scopes": {"example_tools": {}}},
+            "servers: the allowed_tools of example_tools is empty, so the scope of no tool of it"
+            " can be checked: name the tools the gateway serves of it",
+        ),
     ],
 )
 @pytest.mark.parametrize("check", [False, True])

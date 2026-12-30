@@ -39,7 +39,11 @@ How a test makes it misbehave, each by one field of ``state``:
 - send back another ``state`` than it was given: ``state.returns_state = "..."``;
 - userinfo with an address that is not verified: ``state.verified = False`` (or any other value;
   ``None`` leaves the claim out);
-- userinfo that cannot be read: ``state.userinfo = "no email"``, ``"not JSON"`` or ``"an error"``;
+- userinfo that cannot be read: ``state.userinfo = "no email"``, ``"not JSON"``, ``"an error"``
+  or ``"too deep"`` (JSON nested deeper than a reader goes);
+- replace the refresh token when it is redeemed, as a provider that rotates does:
+  ``state.rotates = "new"`` (the one that was sent stops working, and the answer carries another),
+  or ``"same"`` (the answer carries back the one that was sent, and nothing is replaced);
 - any address answering with a status, once per entry: ``state.fails[("POST", "/token")] = [500]``;
 - any address sending its asker elsewhere: ``state.redirects[("POST", "/token")] = "http://..."``.
 
@@ -82,6 +86,8 @@ SCOPES = [
 # A refresh token the stand-in has from the start, granted SCOPES as ACCOUNT.
 REFRESH = "made-up-refresh-token-from-the-start-0000"
 LASTS = 3599
+# JSON nested deeper than a reader goes: reading it raises RecursionError, not ValueError.
+TOO_DEEP = '{"a":' * 100000 + "1" + "}" * 100000
 
 
 class State:
@@ -95,6 +101,7 @@ class State:
         self.gives_refresh = True  # whether a code is answered with a refresh token
         self.says_scope = True  # whether a token answer holds a scope
         self.refuses = None  # "consent", "code" or "refresh"
+        self.rotates = None  # "new" or "same": what a redeem's answer has as its refresh token
         self.returns_state = (
             None  # the state the redirect carries instead of the one given
         )
@@ -266,7 +273,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             held = state.refresh_tokens.get(form.get("refresh_token"))
             if state.refuses == "refresh" or held is None:
                 return self.refuse(400, "invalid_grant", form)
-            return self.say(200, self.tokens(state.granted(held["scopes"])))
+            answer = self.tokens(state.granted(held["scopes"]))
+            if state.rotates == "new":
+                # The one that was sent stops working, and another is given in its place.
+                del state.refresh_tokens[form["refresh_token"]]
+                answer["refresh_token"] = state.make("refresh-token")
+                state.refresh_tokens[answer["refresh_token"]] = held
+            elif state.rotates == "same":
+                answer["refresh_token"] = form["refresh_token"]
+            return self.say(200, answer)
         return self.refuse(400, "unsupported_grant_type", form)
 
     def tokens(self, scopes):
@@ -288,6 +303,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self.refuse(500, "server_error", bearer)
         if state.userinfo == "not JSON":
             return self.say(200, "<html>%s</html>" % bearer, "text/html")
+        if state.userinfo == "too deep":
+            return self.say(200, TOO_DEEP)
         if state.userinfo == "no email":
             return self.say(200, {"sub": "made-up-subject"})
         answer = {"sub": "made-up-subject", "email": state.account}

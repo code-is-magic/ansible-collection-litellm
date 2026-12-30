@@ -23,6 +23,11 @@ description:
     reported and left unanswered, and nothing in the module can send an answer.
   - Before anything goes upstream the refresh token is redeemed and the token's account is read. A
     token of another account than O(credential.account) stops the run with nothing sent upstream.
+  - Providers that rotate refresh tokens are not supported
+    (U(https://github.com/code-is-magic/ansible-collection-litellm/issues/13)). When the OAuth
+    server answers the redeem with another refresh token than the one it was sent, the run stops
+    with nothing sent upstream. The replacement is not kept, and the refresh token that was given
+    may no longer work.
   - The access token goes to the addresses of O(calls) only. Each must be C(https://), or
     C(http://) on a loopback host. No redirect is followed and no proxy is used.
   - Each distinct upstream is asked for its tools first (C(tools/list), a read). A named tool the
@@ -39,8 +44,10 @@ attributes:
     support: full
     description:
       - In check mode the refresh token is redeemed, the account is checked and each upstream's
-        tools are listed. These are reads. No C(tools/call) is sent, and the report says of each
-        call that it was not made and that nothing about it was proved.
+        tools are listed. These are reads at a provider that does not rotate refresh tokens. At
+        one that does, the redeem itself replaces the refresh token, in check mode too, and the
+        run stops on that. No C(tools/call) is sent, and the report says of each call that it
+        was not made and that nothing about it was proved.
   diff_mode:
     support: none
     description:
@@ -108,7 +115,8 @@ options:
         description:
           - What counts as right. A JSON-RPC error's code such as C(-32021), or C(input_required)
             for a result that asks for input (only with O(elicitation=declared)).
-          - Leave it out to report the answer without judging it.
+          - Leave it out to report the answer without judging it. An empty text is not left
+            out. It is refused before anything is sent.
           - With an expectation anything else fails the run, and a call that was carried out fails
             it in the loudest words. No call is sent after such a one.
         type: raw
@@ -235,6 +243,7 @@ from ansible_collections.richard_lynch.litellm.plugins.module_utils import (
     mcp_upstream,
 )
 from ansible_collections.richard_lynch.litellm.plugins.module_utils.oauth import (
+    ROTATED,
     OAuthError,
     account_of,
     redeem,
@@ -408,6 +417,8 @@ class Run:
                 validate_certs=self.validate_certs,
             )
             self.token = grant["access_token"]
+            if grant.get("refresh_token_replaced"):
+                raise self.stop_at_the_token("WRONG", ROTATED)
             self.found = account_of(
                 credential["userinfo_url"],
                 self.token,

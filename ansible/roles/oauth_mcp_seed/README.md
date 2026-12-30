@@ -9,6 +9,8 @@ user of the key that calls. This role puts a token you already hold there, and c
 
 - **Checks before it stores.** Each refresh token is redeemed, and the account it belongs to must
   be the one you expect. Neither account is ever printed.
+- **No rotating refresh tokens.** [A provider that replaces the refresh token each time it is
+  redeemed is not supported](#a-provider-that-rotates-refresh-tokens): the play stops on it.
 - **Checks the scopes.** You say which scopes each tool needs. If an allowed tool needs a scope
   the token was not granted, the play fails before anything is stored, and the failure names the
   server, the tool and the scope. A token whose scopes cannot be read fails.
@@ -86,7 +88,7 @@ Each entry of `oauth_mcp_seed_servers`:
 | --- | --- |
 | `name` | The server's name in the gateway. |
 | `server_id` | The server's id in the gateway: the id pinned in its `config.yaml`, or the one the gateway gave. Letters, digits, hyphens and underscores. |
-| `allowed_tools` | The tools the gateway serves of it. Each needs an entry in `oauth_mcp_seed_tool_scopes`. Empty means the gateway serves every tool: then every tool the mapping has for the server is checked. |
+| `allowed_tools` | The tools the gateway serves of it. Required, and at least one: each needs an entry in `oauth_mcp_seed_tool_scopes`. A server without a list of its tools is refused before anybody is asked anything, since the scope of no tool of it could be checked. |
 | `scopes` | The scopes the gateway is told the stored token has. At least one, and each must have been granted to the token. |
 | `credential` | The name of an entry of `oauth_mcp_seed_credentials`. A name, never a value. |
 
@@ -108,7 +110,9 @@ used with this role.
    before this passes.
 2. **Redeems each refresh token** and reads whose it is. The account must be the expected one.
    The refresh token is redeemed with `--check` too: that is a `POST` to the OAuth server by
-   protocol, it yields a short-lived access token and stores nothing anywhere.
+   protocol, it yields a short-lived access token, and it stores nothing anywhere at a provider
+   that does not rotate refresh tokens. At one that does, the run stops here
+   ([below](#a-provider-that-rotates-refresh-tokens)).
 3. **Checks the scopes**, before the gateway is asked anything. For each allowed tool, every
    scope `oauth_mcp_seed_tool_scopes` gives it must be among the scopes the token was granted. An
    allowed tool with no entry fails, and so does a server with no entry. Each scope in a server's
@@ -127,6 +131,24 @@ A seed is a real write, and the gateway does not show whose token it holds. So t
 try to tell whether a seed is needed: it stores the checked token again and reports `changed` on
 every apply. After an apply the stored token is the checked one by construction, whatever was
 there before.
+
+## A provider that rotates refresh tokens
+
+Some OAuth servers answer a redeem with a new refresh token, and the one that was sent stops
+working. Providers that rotate refresh tokens are not supported
+([the follow-up](https://github.com/code-is-magic/ansible-collection-litellm/issues/13)). The role cannot hand a new token back to your secret store, so it does not go on with
+one:
+
+- The role notes that the answer carried another refresh token than the one it sent, and drops
+  it. The replacement is in nothing the role prints or returns.
+- The play stops before the gateway is asked anything, with `--check` too, and names the
+  credential: `credential <name>: the OAuth server replaced the refresh token when it was
+  redeemed`.
+- **The redeem has happened by then.** At such a provider the refresh token you hold may no longer
+  work, after a look with `--check` as after an apply. Run the consent again, and do not use this
+  role with that provider.
+
+An answer that carries the same refresh token back is not a replacement, and passes.
 
 ## A server that exists only in `config.yaml`
 
@@ -175,7 +197,12 @@ not. So the key counts as gone in one of two ways only:
   (401 or 403); or
 - in every other case (the delete was not confirmed, the key was never seen admitted, or it could
   not be presented), the gateway's list of keys, read with the master key, shows no key of that
-  name.
+  name and no key with the seeding key's id (the gateway makes a key's id from its value, so a
+  key that is left is found also when its row shows no name).
+
+When the key's value was never read (the gateway did not say whether it made the key), there is
+the name alone to look for. A list that holds any key without a name then does not show that the
+key is gone, and the run says so.
 
 A key that still gets past the door after the delete is never taken for gone. When neither way
 establishes it, the play fails with `seeding key not deleted`, naming the key and its lifetime,
@@ -191,8 +218,17 @@ Delete the key by that name in the gateway (its admin UI, or `POST /key/delete` 
 `key_aliases`). Until it is gone or has run out, it can replace the stored credential of each
 seeded server for its user.
 
-If the gateway does not say whether it made the key at all (no answer, or an error of its own),
-the key's value was never read. The role then sends a delete by the key's name and reads the list
+### A run that is ended from outside
+
+A run that is told to end (`SIGTERM`, `SIGHUP`) after the key was made still deletes the key and
+looks for it, and then fails saying that it was ended. A run that is killed outright (`SIGKILL`,
+a host that goes down) cannot clean up. What it leaves behind is one key of
+`oauth_mcp_seed_user_id` whose name begins `oauth-seed-`, followed by the UTC time it was made
+and eight random characters. It lasts `oauth_mcp_seed_key_lifetime` at most, 15 minutes by
+default. Look for keys of that prefix in the gateway and delete them.
+
+If the gateway does not say whether it made the key at all (no answer, an error of its own, or an
+answer that cannot be read), the key's value was never read. The role then sends a delete by the key's name and reads the list
 of keys for it. Nothing is seeded in that run, and it fails either way; it says whether a key of
 that name is still listed.
 
@@ -221,6 +257,8 @@ for a look with `--check`), `seeding_key` (the key's name, never its value) and
 | --- | --- |
 | `the tool <tool> needs the scope <scope>, which the token was not granted` | Run the consent again with that scope, or take the tool out of the server's allow-list in the gateway and here. |
 | `the tool <tool> has no entry in tool_scopes` | Say which scopes the tool needs. `[]` says it needs none. |
+| `allowed_tools is empty` | Name the tools the gateway serves of the server. |
+| `the OAuth server replaced the refresh token when it was redeemed` | The provider rotates refresh tokens, which is not supported. The token you hold may no longer work: run the consent again. See [above](#a-provider-that-rotates-refresh-tokens). |
 | `the token's scopes could not be read` | The OAuth server's answer held no `scope`. The check cannot be made, so nothing is seeded. |
 | `is not a token of the expected account` | The refresh token belongs to another account than `account`. Run the consent as the right account. |
 | `credential <name>: ...` with an OAuth error | The OAuth server refused the refresh token (revoked, expired, wrong client). Run the consent again. |

@@ -8,6 +8,8 @@ argument_specs:
         registers or changes a server.
       - Before anything is stored, each refresh token is redeemed, its account must be the
         expected one, and every scope that an allowed tool needs must have been granted to it.
+      - Providers that rotate refresh tokens are not supported. A redeem that is answered with
+        another refresh token stops the play before the gateway is asked anything.
       - The token is stored through a short-lived seeding key, which is always deleted. A key
         that is not established gone fails the play.
       - In check mode nothing that writes is sent to the gateway. An apply stores each credential
@@ -52,11 +54,10 @@ argument_specs:
           allowed_tools:
             type: list
             elements: str
-            default: []
+            required: true
             description:
-              - The server's tools the gateway serves. Each needs an entry in
-                O(oauth_mcp_seed_tool_scopes). Empty means every tool that mapping has for the
-                server.
+              - The server's tools the gateway serves. At least one, and each needs an entry in
+                O(oauth_mcp_seed_tool_scopes). A server without a list of its tools is refused.
           scopes:
             type: list
             elements: str

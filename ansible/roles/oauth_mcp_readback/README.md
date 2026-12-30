@@ -114,7 +114,7 @@ wrong), `proved` (whether every key was judged against every server and nothing 
 | `is granted <server> and lists no tool of it` | An answer without tools. What the key reaches is not seen. | Look at the server and at its allow-list in the gateway. |
 | `is not granted <server> and lists N tools of it` | A key reaches a server it should not. | Take the grant away in the gateway (a key's or a team's permissions, an access group). |
 | `reaches the credential route` | The key could replace the token stored for its user with another account's. | Confine the key to the MCP routes (`allowed_routes`) in the gateway. |
-| `could not be judged` | No answer, an error of the gateway's own, or a refusal that is not in the gateway's words for lack of access. Nothing is concluded from it. | Mend what failed and run it again. |
+| `could not be judged` | No answer, an error of the gateway's own, an answer that cannot be read, a list of tools that says there is more of it (a next cursor), or a refusal that is not in the gateway's words for lack of access. Nothing is concluded from it. | Mend what failed and run it again. |
 
 ### What a refusal proves
 
@@ -129,6 +129,13 @@ there. The read-back cannot tell the two apart for a key that is not granted the
 that is granted it lists its tools, which no missing server does, so declare at least one granted
 key per server, and run [`oauth_mcp_seed`](../oauth_mcp_seed/README.md) first: it checks that the
 gateway serves each declared `server_id`.
+
+### Only a whole list of tools counts
+
+A granted key's tools are "all in its allow-list" only when the whole list was seen. The role asks
+for one page. An answer that says there is more (a `nextCursor` that is not empty) is not
+followed: the pair fails as `could not be judged`, since a tool outside the allow-list could be on
+a later page. A tool outside the allow-list on the first page is reported as that.
 
 ## What is not verified against a real gateway
 

@@ -3,9 +3,16 @@
 
 LiteLLM gateway roles for Ansible estates
 
-The collection `richard_lynch.litellm` is in [`ansible/`](ansible/README.md). Its one role,
-[`config_mcp`](ansible/roles/config_mcp/README.md), registers MCP servers in a LiteLLM gateway and
-grants each to named keys.
+The collection `richard_lynch.litellm` is in [`ansible/`](ansible/README.md). Its roles:
+
+- [`config_mcp`](ansible/roles/config_mcp/README.md) registers MCP servers in a LiteLLM gateway and
+  grants each to named keys.
+- For MCP servers that act as a person (OAuth authorization code):
+  [`oauth_consent`](ansible/roles/oauth_consent/README.md) gets a refresh token from that person's
+  consent, [`oauth_mcp_seed`](ansible/roles/oauth_mcp_seed/README.md) checks it and stores it in
+  the gateway, [`oauth_mcp_readback`](ansible/roles/oauth_mcp_readback/README.md) proves what each
+  key reaches, and [`oauth_mcp_probe`](ansible/roles/oauth_mcp_probe/README.md) tells how an
+  upstream refuses a call.
 
 Generated from [template-core](https://github.com/Richard-Lynch/template-core):
 `.copier-answers.yml` records the version and answers; Renovate opens a PR for each template release

@@ -156,7 +156,7 @@ granted is a refusal here.
 | `oauth_consent_timeout` | `300` | Seconds to wait for the person. |
 | `oauth_consent_http_timeout` | `30` | Seconds to wait for each answer of the token and userinfo endpoints. |
 | `oauth_consent_validate_certs` | `true` | Whether those endpoints' certificates are checked. |
-| `oauth_consent_servers` | `[]` | The MCP servers the token is for: each with its `name` and `allowed_tools`. Other fields are ignored, so the list you declare for the gateway can be given as it is. |
+| `oauth_consent_servers` | `[]` | The MCP servers the token is for: each with its `name` and `allowed_tools`, at least one tool. Other fields are ignored, so the list you declare for the gateway can be given as it is. |
 | `oauth_consent_tool_scopes` | `{}` | For each server, by name, the scopes each tool needs. |
 
 `oauth_consent_extra_authorization_params` may not set what the request sets itself: `client_id`,
@@ -178,6 +178,7 @@ reason. Every reason is said at once, so one round at the browser shows all that
 | The account's address is not verified. | The same, with `the account's address is not verified`. |
 | An allowed tool needs a scope that was not granted. | `server <name>: the tool <tool> needs the scope <scope>, which the token was not granted`. |
 | An allowed tool, or a server, has no entry in `oauth_consent_tool_scopes`. | The scope it needs is not known. An entry of `[]` says that a tool needs none. |
+| A server has no `allowed_tools`. | `the allowed_tools of <name> is empty`. Nothing is listened on, opened or sent. |
 | The person refused, or the provider did. | `Consent was not given`, with the provider's error code. |
 | Nobody consented in time. | `No redirect with this run's state came within <n> seconds`. |
 | The token endpoint did not give a token. | `The code was not exchanged for a token`, with the HTTP status and the provider's error code. |
@@ -194,9 +195,9 @@ does not hold would otherwise pass for someone else, and a check that could not 
 pass. A provider that never sends the claim cannot be used with this role. Ask for the scopes
 your provider needs to name the account, usually `openid` and `email`.
 
-**A server that serves every tool.** A server whose `allowed_tools` is empty serves all of its
-tools. The role then checks every tool that `oauth_consent_tool_scopes` maps for it, and knows of
-no other.
+**A server needs its list of tools.** A server whose `allowed_tools` is empty or missing is
+refused before anybody is asked: the role would have no tool of it to check, and it never passes a
+server with nothing checked. Name the tools the gateway serves of it.
 
 **After a refusal the provider may hold a grant all the same.** When the code was exchanged, the
 provider issued tokens. The role discarded them and revoked nothing. Give consent again as asked,

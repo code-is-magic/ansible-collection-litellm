@@ -133,8 +133,9 @@ options:
       - The MCP servers the token is for. When given, the scopes that are asked for, and then
         the scopes that were granted, must cover every tool each server serves by O(tool_scopes).
       - Each is a mapping with the server's C(name), as O(tool_scopes) has it, and its
-        C(allowed_tools), the list of the tools the gateway serves. An empty or missing list
-        means all of them, and then every tool that O(tool_scopes) maps for the server is checked.
+        C(allowed_tools), the list of the tools the gateway serves. A server with an empty or
+        missing list is refused before anybody is asked, since the scope of no tool of it could
+        be checked.
       - Any other field of a server is ignored, so the list that is declared for the gateway can
         be given as it is.
     type: list
@@ -562,6 +563,12 @@ class Run:
             ):
                 problems.append(
                     "servers: the allowed_tools of %s is not a list of names"
+                    % server["name"]
+                )
+            elif not tools:
+                problems.append(
+                    "servers: the allowed_tools of %s is empty, so the scope of no tool of it"
+                    " can be checked: name the tools the gateway serves of it"
                     % server["name"]
                 )
         if problems:

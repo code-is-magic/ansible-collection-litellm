@@ -30,7 +30,8 @@ tried, such as that the gateway's list of servers shows a server that exists onl
     names no scope is a refusal, and so is a userinfo answer that does not say the address is
     verified. Every reason is said at once.
   - Given the servers and the scopes each tool needs, it also refuses when the scopes would not
-    cover an allowed tool: before anybody is asked, and again on what was granted.
+    cover an allowed tool: before anybody is asked, and again on what was granted. A server
+    without `allowed_tools` is refused: no server passes with nothing checked.
   - It accepts one redirect, with this run's `state`, on 127.0.0.1 at the redirect URI's port and
     path. The address to give consent at is written to a file of mode `0600` that the caller
     names, and is removed when the step ends.
@@ -47,14 +48,23 @@ tried, such as that the gateway's list of servers shows a server that exists onl
   - The scope check: the caller maps each tool to the scopes it needs. The play fails before the
     gateway is asked anything, naming the server, the tool and the scope, when an allowed tool
     needs a scope the token was not granted. An allowed tool or a server with no entry in the
-    mapping fails, and so does a token whose scopes cannot be read.
+    mapping fails, and so does a token whose scopes cannot be read. Every server needs a
+    non-empty `allowed_tools`: one without is refused before anybody is asked anything.
+  - Providers that rotate refresh tokens are not supported
+    (https://github.com/code-is-magic/ansible-collection-litellm/issues/13). When the OAuth
+    server answers a redeem with another refresh token than the one it was sent, the play stops
+    before the gateway is asked anything, with `--check` too, and names the credential. The
+    replacement is not kept, and the token the caller holds may no longer work.
   - It refuses a server whose pinned `server_id` the gateway does not list, or lists under another
     name, and an address that is not `https://` or `http://` on a loopback host.
   - It stores through a seeding key of that user, made to last 15 minutes by default and an hour
-    at most, and always deletes it, also when the seed failed. A key that is not established gone
-    fails the play with `seeding key not deleted` and the key's name.
+    at most, and always deletes it, also when the seed failed, when an answer could not be read
+    and when the run is told to end (`SIGTERM`, `SIGHUP`). A key that is not established gone
+    fails the play with `seeding key not deleted` and the key's name. The gateway's list of keys
+    counts as showing it gone only when it has no key of that name and none with the key's id.
   - `--check` sends the gateway nothing that writes: it redeems each token (a `POST` to the OAuth
-    server by protocol, which stores nothing), reads its account, checks the scopes, reads the
+    server by protocol, which stores nothing at a provider that does not rotate refresh tokens),
+    reads its account, checks the scopes, reads the
     gateway's list of servers, and says what an apply would seed.
   - An apply stores each credential again and reports `changed` every time: the gateway does not
     show whose token it holds.
@@ -67,7 +77,8 @@ tried, such as that the gateway's list of servers shows a server that exists onl
     server's `allowed_tools`, every other key is refused the server for lack of access in the
     gateway's own words for that, and no key reaches the credential route of any server.
   - It fails closed: a pair that could not be judged is a failure. It refuses a server without an
-    allow-list, and an address that is not `https://` or `http://` on a loopback host.
+    allow-list, and an address that is not `https://` or `http://` on a loopback host. A list of
+    tools that says there is more of it (a next cursor) is not taken for whole: the pair fails.
   - It takes no master key and writes nothing, so `--check` sends the same two requests per key
     and server as a run: `tools/list`, and a `POST` with an empty body to the credential route,
     which stores nothing whatever the answer.
@@ -85,8 +96,13 @@ tried, such as that the gateway's list of servers shows a server that exists onl
   - It refuses to send anything upstream when the token belongs to another account than the
     expected one, does not call a tool the upstream does not list, and refuses an address that is
     not `https://` or `http://` on a loopback host, or that holds a login.
+  - Providers that rotate refresh tokens are not supported
+    (https://github.com/code-is-magic/ansible-collection-litellm/issues/13). When the OAuth
+    server answers the redeem with another refresh token than the one it was sent, the play
+    stops with nothing sent upstream, with `--check` too.
   - `--check` redeems the token, reads its account and lists each upstream's tools. It sends no
-    `tools/call`, and says of each call that nothing about it was proved.
+    `tools/call`, and says of each call that nothing about it was proved. The redeem stores
+    nothing only at a provider that does not rotate refresh tokens.
   - The task that is given the credential is `no_log`. The access token goes to the addresses of
     the calls only. What an upstream says is repeated as a short cut with every value the module
     holds removed, and what a tool that ran gave back is never repeated.

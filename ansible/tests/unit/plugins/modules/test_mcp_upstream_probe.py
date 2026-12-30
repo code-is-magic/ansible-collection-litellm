@@ -201,7 +201,7 @@ def test_tells_the_code_without_an_expectation_the_answer_is_only_reported(upstr
         upstream,
         calls=[
             call(upstream, expect=None),
-            call(upstream, "trash", "trash_thing", expect=""),
+            dict(call(upstream, "trash", "trash_thing"), expect=None),
         ],
     )
     assert result["failure"] == ""
@@ -682,3 +682,50 @@ def test_keeps_values_out_of_sight_a_failed_run_fails_the_module_with_its_own_wo
     assert result["msg"] == result["failure"]
     assert "JSON-RPC error -32602" in result["msg"]
     nothing_hidden_is_said(printed, upstream)
+
+
+# ---- review round 1 (https://github.com/code-is-magic/ansible-collection-litellm/issues/12) ----
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_checks_the_account_first_a_refresh_token_the_oauth_server_replaces_sends_nothing_upstream(
+    upstream, check
+):
+    # F1: the probe went on, and the token the caller holds had stopped working.
+    upstream.oauth.state.rotates = "new"
+    result = carried_out(upstream, check=check)
+    (replacement,) = upstream.oauth.state.refresh_tokens
+    assert replacement not in json.dumps(result)
+    assert result["problems"] == [oauth.ROTATED]
+    assert "Providers that rotate refresh tokens are not supported" in result["failure"]
+    assert (
+        "https://github.com/code-is-magic/ansible-collection-litellm/issues/13"
+        in result["failure"]
+    )
+    assert result["failure"].endswith("Nothing was sent upstream.")
+    assert upstream.state.received == []
+    # The account is not asked for either: one request, the redeem.
+    assert upstream.oauth.state.calls == [("POST", "/token")]
+
+
+def test_checks_the_account_first_the_same_refresh_token_carried_back_is_no_replacement(
+    upstream,
+):
+    upstream.oauth.state.rotates = "same"
+    result = carried_out(upstream)
+    assert result["failure"] == ""
+    assert result["calls"][0]["verdict"] == "as expected"
+
+
+@pytest.mark.parametrize("expect", ["", "   "])
+def test_only_the_address_given_an_empty_expectation_is_not_report_only_and_stops_before_anything(
+    upstream, expect
+):
+    # F6: an empty text was read as "nothing is expected", so a call that ran passed unjudged.
+    result = carried_out(upstream, calls=[call(upstream, expect=expect)])
+    assert result["problems"] == [
+        "call send: expect must be a JSON-RPC error code such as -32021, or input_required"
+    ]
+    assert "Nothing was sent anywhere" in result["failure"]
+    assert upstream.state.received == []
+    assert upstream.oauth.state.calls == []

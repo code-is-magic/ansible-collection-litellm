@@ -138,6 +138,11 @@ def seed_problems(servers, credentials, tool_scopes, user_id, lifetime, url_prob
     used = set()
     for server in servers:
         name, ref = server.get("name"), server.get("credential")
+        if not _names(server.get("allowed_tools")) or not server.get("allowed_tools"):
+            problems.append(
+                "server %s: allowed_tools is empty, so the scope of no tool of it can be checked:"
+                " name the tools the gateway serves of it" % name
+            )
         if not _names(server.get("scopes")) or not server.get("scopes"):
             problems.append(
                 "server %s: its scopes are empty; they are what the gateway is told the stored"
@@ -353,6 +358,13 @@ def _granted(key, server, reply):
             return listed, (
                 "key %s lists tools of %s outside its allow-list: %s"
                 % (key, name, ", ".join(outside))
+            )
+        if mcp_plan.goes_on(reply):
+            # A first page proves nothing of the pages after it.
+            return listed, (
+                "key %s and %s could not be judged: the gateway's answer says that there are more"
+                " tools than it lists (a next cursor), and only a whole list shows that every"
+                " tool is in the allow-list" % (key, name)
             )
         return listed, None
     if mcp_plan.turned_away(reply):

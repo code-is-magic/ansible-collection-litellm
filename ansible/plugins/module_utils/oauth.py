@@ -52,6 +52,15 @@ RESERVED = (
 REFRESH = "refresh token grant"
 CODE = "authorization code grant"
 USERINFO = "userinfo"
+# What reading an answer as JSON can raise: text that is no JSON, and JSON nested too deep to read.
+UNREADABLE = (ValueError, RecursionError)
+# What a module says, and stops with, when ``redeem`` says the refresh token was replaced.
+ROTATED = (
+    "the OAuth server replaced the refresh token when it was redeemed. Providers that rotate"
+    " refresh tokens are not supported (%s): the replacement was not kept, and the refresh token"
+    " that was given may no longer work, so a new consent may be needed"
+    % "https://github.com/code-is-magic/ansible-collection-litellm/issues/13"
+)
 IN_CLEAR = (
     "%s: the address must be https://, or http:// only on a loopback host (127.0.0.1, ::1,"
     " localhost), without a login in it, so a credential never crosses the network in clear"
@@ -202,7 +211,7 @@ def _object(text):
     """``text`` as the JSON object it is, or None."""
     try:
         answer = json.loads(text)
-    except ValueError:
+    except UNREADABLE:
         return None
     return answer if isinstance(answer, dict) else None
 
@@ -245,8 +254,14 @@ def redeem(
     token_url, client_id, client_secret, refresh_token, timeout=30, validate_certs=True
 ):
     """POST grant_type=refresh_token. Returns {"access_token": str, "expires_in": int,
-    "scopes": list[str] | None}: scopes is the answer's `scope` split on spaces and sorted, None
-    when the answer has none. Raises OAuthError."""
+    "scopes": list[str] | None, "refresh_token_replaced": bool}: scopes is the answer's `scope`
+    split on spaces and sorted, None when the answer has none. Raises OAuthError.
+
+    ``refresh_token_replaced`` says that the answer carried a refresh token other than the one
+    that was sent: the provider rotates refresh tokens, and the one sent may no longer work. The
+    replacement itself is dropped here and is in nothing that is returned. This collection does
+    not support such providers (``ROTATED``): a caller stops on the flag. An answer that carries
+    the same refresh token back, or none, is not a replacement."""
     form = {
         "grant_type": "refresh_token",
         "refresh_token": refresh_token,
@@ -254,7 +269,9 @@ def redeem(
         "client_secret": client_secret,
     }
     granted = _granted(REFRESH, token_url, form, timeout, validate_certs)
-    del granted["refresh_token"]  # one that came is not this call's to hand on
+    # One that came is not this call's to hand on: only whether it is another one is kept.
+    came = granted.pop("refresh_token")
+    granted["refresh_token_replaced"] = came is not None and came != refresh_token
     return granted
 
 
@@ -325,8 +342,9 @@ def scope_problems(servers, tool_scopes, granted):
     [scope, ...]}}; granted: list[str] | None. Returns a list of lines, empty when fine, each
     naming the server, the tool and the scope: an allowed tool whose scope is not granted; an
     allowed tool with no entry in tool_scopes (fail closed; an entry of [] means it needs none); a
-    server with no entry; granted None (the token's scopes could not be read). A server whose
-    allowed_tools is empty serves every tool: then every tool tool_scopes maps for it is checked.
+    server with no entry; granted None (the token's scopes could not be read); a server whose
+    allowed_tools is empty or missing, since no tool of it was checked then (fail closed: a
+    server is never passed with nothing checked, whatever tool_scopes maps for it).
     """
     problems = []
     if granted is None:
@@ -345,8 +363,13 @@ def scope_problems(servers, tool_scopes, granted):
             )
             continue
         allowed = list(server.get("allowed_tools") or [])
-        # No list of allowed tools: the server serves every tool, so every tool that is mapped.
-        for tool in allowed or sorted(tools):
+        if not allowed:
+            problems.append(
+                "server %s: allowed_tools is empty, so the scope of no tool of it was checked:"
+                " name the tools the gateway serves of it" % name
+            )
+            continue
+        for tool in allowed:
             if tool not in tools:
                 problems.append(
                     "server %s: the tool %s has no entry in tool_scopes, so the scope it needs is"

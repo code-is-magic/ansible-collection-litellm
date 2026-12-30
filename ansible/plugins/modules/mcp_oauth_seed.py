@@ -22,6 +22,11 @@ description:
     to must be the expected one, and every scope that an allowed tool needs (O(tool_scopes)) must
     be among the scopes the token was granted. A failure names the server, the tool and the scope.
     A token whose scopes cannot be read fails.
+  - Providers that rotate refresh tokens are not supported
+    (U(https://github.com/code-is-magic/ansible-collection-litellm/issues/13)). When the OAuth
+    server answers a redeem with another refresh token than the one it was sent, the run stops
+    before the gateway is asked anything and names the credential. The replacement is not kept,
+    and the refresh token that was given may no longer work.
   - Then the gateway's list of servers must show every declared O(servers[].server_id) under the
     declared name. One it does not show fails the run.
   - The gateway stores a credential for the user of the key that asks, and takes no user. So the
@@ -33,8 +38,11 @@ description:
   - The key counts as gone only when the gateway confirmed the delete and the key, which was seen
     to be admitted to the credential route before, is refused there afterwards. When the delete
     was not confirmed, or the key was never seen admitted, the gateway's list of keys is read
-    with the master key and must show no key of that name. A key that is not established gone
-    either way fails the run, also when the seed worked.
+    with the master key and must show no key of that name and no key with the seeding key's id.
+    A key that is not established gone either way fails the run, also when the seed worked.
+  - A run that is told to end (C(SIGTERM), C(SIGHUP)) after the key was made still deletes it. A
+    run that is killed outright cannot. It leaves a key whose name begins C(oauth-seed-), which
+    lasts O(key_lifetime) at most.
   - A seed is a real write. An apply stores each credential again every time and reports
     C(changed), whatever was stored before. The gateway does not show whose token it holds, so
     after an apply the stored one is the checked one by construction.
@@ -50,7 +58,9 @@ attributes:
       - In check mode every check is made and nothing that writes is sent to the gateway. No key
         is made and nothing is stored. The report says what an apply would seed.
       - The refresh tokens are redeemed in check mode too. That is a C(POST) to the OAuth server
-        by protocol. It yields a short-lived access token and stores nothing anywhere.
+        by protocol. It yields a short-lived access token, and it stores nothing anywhere at a
+        provider that does not rotate refresh tokens. At one that does, the redeem itself replaces
+        the refresh token, in check mode too. The run stops on that and says so.
   diff_mode:
     support: none
     description: No diff is produced. What is stored is a token.
@@ -98,11 +108,11 @@ options:
         description:
           - The server's tools the gateway serves. Each must have an entry in O(tool_scopes), and
             the token must have been granted every scope of that entry.
-          - Empty means the gateway serves every tool. Then every tool that O(tool_scopes) maps
-            for the server is checked.
+          - At least one. A server without a list of its tools is refused before anybody is
+            asked anything, since the scope of no tool of it could be checked.
         type: list
         elements: str
-        default: []
+        required: true
       scopes:
         description:
           - The scopes the gateway is told the stored token has. At least one, and each must be
@@ -236,6 +246,7 @@ failure:
 
 import re
 import secrets
+import signal
 import time
 import traceback
 
@@ -275,7 +286,7 @@ def argument_spec():
     server = dict(
         name=dict(type="str", required=True),
         server_id=dict(type="str", required=True),
-        allowed_tools=dict(type="list", elements="str", default=[]),
+        allowed_tools=dict(type="list", elements="str", required=True),
         scopes=dict(type="list", elements="str", required=True),
         credential=dict(type="str", required=True, no_log=False),
     )
@@ -317,6 +328,10 @@ class Run:
         # Whether the seeding key was seen to be admitted to the credential route: a store with
         # it was answered otherwise than 401 or 403.
         self.admitted = False
+        # Whether the seeding key is being cleaned up. A signal that comes then does not end the
+        # run: it is kept in ``interrupted``, and the cleanup goes on to its end.
+        self.cleaning = False
+        self.interrupted = None
         self.result = {
             "changed": False,
             "report": [],
@@ -355,6 +370,17 @@ class Run:
         result["seeding_key"] = self.hide(result["seeding_key"])
         return result
 
+    def ended(self, signum):
+        """The run was told to end from outside (SIGTERM, SIGHUP). It stops as a failure where
+        it is, so that a seeding key that was made is still deleted; once the key is being
+        deleted, the signal is noted and the delete goes on."""
+        if self.cleaning:
+            self.interrupted = signum
+            return
+        raise Stop(
+            "The run was ended from outside (signal %d) before it was done" % signum
+        )
+
     def stop(self, problems, summary, mark="REFUSED"):
         self.result["problems"] += problems
         self.result["report"] += ["%s: %s" % (mark, problem) for problem in problems]
@@ -382,7 +408,9 @@ class Run:
 
     def redeemed(self):
         """Step 2: each credential that a server names, redeemed, and of the expected account.
-        The grants by the credential's name. A redeem is a POST by protocol and stores nothing."""
+        The grants by the credential's name. A redeem is a POST by protocol, and it stores nothing
+        at a provider that does not replace the refresh token on redeem. One that does is not
+        supported: the run stops on it, before the gateway is asked anything."""
         grants, problems = {}, []
         for ref in sorted({server["credential"] for server in self.servers}):
             credential = self.credentials[ref]
@@ -396,6 +424,9 @@ class Run:
                     self.validate_certs,
                 )
                 self.learned.append(str(grant.get("access_token") or ""))
+                if grant.get("refresh_token_replaced"):
+                    problems.append("credential %s: %s" % (ref, oauth.ROTATED))
+                    continue
                 account = oauth.account_of(
                     credential["userinfo_url"],
                     grant["access_token"],
@@ -420,8 +451,8 @@ class Run:
         if problems:
             self.stop(
                 problems,
-                "A token could not be checked or is not the expected account's, and nothing was"
-                " asked of the gateway",
+                "A token could not be checked, was replaced when it was redeemed or is not the"
+                " expected account's, and nothing was asked of the gateway",
             )
         return grants
 
@@ -473,23 +504,47 @@ class Run:
     def called(self, server):
         return "server %s (%s)" % (server["name"], server["server_id"])
 
-    def listed(self, name):
-        """Whether the gateway's list of keys, read with the master key, shows a key called
-        ``name``: True, False, or None when the list could not be read."""
+    def listed(self, name, value=None):
+        """What the gateway's list of keys, read with the master key, says of the seeding key
+        called ``name``: None when it shows that the key is not there, or else how it does not,
+        as the words that follow "the gateway's list of keys".
+
+        A list shows a key by its name or by its id, which the gateway makes from the key's
+        ``value``. With the value known, the key is not there only when no row has its name and
+        no row has its id: a key that is left can be listed without its name. With the value not
+        known there is the name alone to go by, so a list that holds any row without a name does
+        not show that the key is gone. A list that cannot be read shows nothing."""
         try:
-            return any(row.get("key_alias") == name for row in self.gateway.keys())
-        except GatewayError:
+            rows = self.gateway.keys()
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Whatever went wrong reading it: nothing is concluded from a list that was not read.
+            return "could not be read"
+        if any(row.get("key_alias") == name for row in rows):
+            return "still shows it"
+        if value:
+            if any(row.get("token") == mcp_plan.key_id(value) for row in rows):
+                return "still shows it, by its id and without its name"
             return None
+        if any(
+            not isinstance(row.get("key_alias"), str) or not row.get("key_alias")
+            for row in rows
+        ):
+            return (
+                "holds a key without a name, so it does not show that the key of this name is"
+                " gone"
+            )
+        return None
 
     def unknown_mint(self, name, error):
         """The gateway did not say whether it made the seeding key. Its value was never read, so
         it cannot be deleted by value or presented. What can be known: its name. So a delete by
         that name is sent, and the gateway's list of keys is read for the name."""
+        self.cleaning = True
         self.result["changed"] = True
         self.result["seeding_key_gone"] = False
         try:
             deleted = "HTTP %s" % self.gateway.delete_key(alias=name)
-        except GatewayError:
+        except Exception:  # pylint: disable=broad-exception-caught
             deleted = "no answer"
         listed = self.listed(name)
         said = (
@@ -497,7 +552,7 @@ class Run:
             " not be presented to prove it refused; a delete by its name answered %s"
             % (error, deleted)
         )
-        if listed is False:
+        if listed is None:
             self.result["seeding_key_gone"] = True
             self.result["report"].append(
                 "seeding key %s: %s, and the gateway's list of keys shows no key of that name"
@@ -510,10 +565,7 @@ class Run:
                 ],
                 "Nothing was seeded",
             )
-        how = "may exist: %s, and the gateway's list of keys %s" % (
-            said,
-            "still shows it" if listed else "could not be read",
-        )
+        how = "may exist: %s, and the gateway's list of keys %s" % (said, listed)
         self.stop(
             [mcp_oauth.not_deleted(name, self.lifetime, how)],
             "Nothing was seeded",
@@ -528,7 +580,8 @@ class Run:
         delete and the key was seen to be admitted to that route before (``self.admitted``): a
         key the route never admitted is refused there whether it exists or not. In every other
         case the gateway's list of keys is read with the master key and must show no key of that
-        name, and a key that still gets past the route's door is never taken for gone."""
+        name and no key with this key's id, and a key that still gets past the route's door is
+        never taken for gone."""
         try:
             try:
                 status = self.gateway.delete_key(value=value)
@@ -565,7 +618,7 @@ class Run:
                     else "the key could not be presented once more (no answer)"
                 )
             )
-            listed = self.listed(name)
+            listed = self.listed(name, value)
         except Exception as error:  # pylint: disable=broad-exception-caught
             # Its kind, never its text. The key is not established gone, and that is what is said.
             return mcp_oauth.not_deleted(
@@ -573,20 +626,19 @@ class Run:
                 self.lifetime,
                 "could not be seen to be gone (%s)" % type(error).__name__,
             )
-        if listed is False:
+        if listed is None:
             self.result["seeding_key_gone"] = True
             self.result["report"].append(
                 "seeding key %s: gone. %s (presented once more: %s), so the gateway's list of"
-                " keys was read with the master key, and it shows no key of that name"
-                % (name, why[0].upper() + why[1:], after)
+                " keys was read with the master key, and it shows no key of that name or with"
+                " its id" % (name, why[0].upper() + why[1:], after)
             )
             return None
         return mcp_oauth.not_deleted(
             name,
             self.lifetime,
             "is not established gone: %s (presented once more: %s), and the gateway's list of"
-            " keys %s"
-            % (why, after, "still shows it" if listed else "could not be read"),
+            " keys %s" % (why, after, listed),
         )
 
     def store(self, value, grants):
@@ -655,26 +707,44 @@ class Run:
                     "Nothing was seeded",
                 )
             self.unknown_mint(name, error)
-        self.learned.append(value)
-        self.result["changed"] = True
-        self.result["seeding_key_gone"] = False
-        self.result["report"].append(
-            "seeding key %s: made for the user %s, to last %s, let reach the gateway's"
-            " server-management routes (%s and under) and, of the servers, the declared ones only"
-            % (name, self.user_id, self.lifetime, mcp_oauth.CREDENTIAL_ROUTES)
-        )
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            # Anything else that happened once the request was on its way, an answer nobody could
+            # read and a signal included: the key may have been made, so it is deleted by its name
+            # and looked for. The error's kind is said, never its text.
+            said = (
+                str(error) if isinstance(error, Stop) else type(error).__name__
+            ).rstrip(".")
+            self.unknown_mint(name, "POST /key/generate: %s" % said)
         problems = []
         try:
+            self.learned.append(value)
+            self.result["changed"] = True
+            self.result["seeding_key_gone"] = False
+            self.result["report"].append(
+                "seeding key %s: made for the user %s, to last %s, let reach the gateway's"
+                " server-management routes (%s and under) and, of the servers, the declared ones"
+                " only" % (name, self.user_id, self.lifetime, mcp_oauth.CREDENTIAL_ROUTES)
+            )
             wrong = self.store(value, grants)
             if wrong:
                 problems.append(wrong)
+        except Stop as stop:
+            # Ended from outside while it stored: said with what the delete below finds.
+            problems.append(str(stop))
         finally:
-            # Whatever became of the seed, an error nobody expected included.
+            # Whatever became of the seed, an error nobody expected and a signal included. A
+            # signal that comes from here on does not end the run before the key is deleted.
+            self.cleaning = True
             left = self.delete(name, value)
             if left:
                 problems.append(left)
                 self.result["problems"].append(left)
                 self.result["report"].append("WRONG: %s" % left)
+            if self.interrupted is not None:
+                problems.append(
+                    "the run was ended from outside (signal %d) while the seeding key was"
+                    " deleted" % self.interrupted
+                )
         self.result["report"].append(EVERY_TIME)
         if problems:
             self.result["problems"] = problems
@@ -726,7 +796,11 @@ def carried_out(run):
 
 def main():
     module = AnsibleModule(argument_spec=argument_spec(), supports_check_mode=True)
-    result = carried_out(Run(module.params, module.check_mode))
+    run = Run(module.params, module.check_mode)
+    # A run that is told to end between making the seeding key and deleting it still deletes it.
+    for each in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(each, lambda signum, _frame: run.ended(signum))
+    result = carried_out(run)
     if result["failure"]:
         module.fail_json(msg=result["failure"], **result)
     module.exit_json(**result)

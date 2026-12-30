@@ -27,6 +27,10 @@ is so told apart from every other 400.
   you. Google Workspace's MCP servers are one example of an upstream that acts as a person.
 - **Checks the account first.** The token must belong to the account you name. Otherwise nothing
   is sent upstream.
+- **No rotating refresh tokens.** Providers that rotate refresh tokens are not supported ([the follow-up](https://github.com/code-is-magic/ansible-collection-litellm/issues/13)). When the OAuth server answers the redeem with another refresh
+  token than the one it was sent, the play stops with nothing sent upstream. The replacement is
+  not kept, so the refresh token you hold may no longer work, after a look with `--check` too:
+  run the consent again.
 - **Looks before it calls.** Each upstream is asked for its tools first. A tool it does not list
   is reported as that, and is not called.
 - **Fails closed.** An answer that gives no verdict fails the play. Cannot tell is never fine.
@@ -113,7 +117,7 @@ Each entry of `oauth_mcp_probe_calls`:
 | `url` | yes | The upstream MCP server's address (streamable HTTP). `https://`, or `http://` on a loopback host. No login in it. |
 | `tool` | yes | The tool's name as the upstream lists it. |
 | `arguments` | no | The tool's arguments. Default `{}`. |
-| `expect` | no | What counts as right: a JSON-RPC error's code such as `-32021`, or `input_required` (only with `declared`). Left out: the answer is reported and not judged. |
+| `expect` | no | What counts as right: a JSON-RPC error's code such as `-32021`, or `input_required` (only with `declared`). Left out: the answer is reported and not judged. An empty text is not left out: it is refused before anything is sent. |
 
 ## The two ways to call
 
@@ -179,7 +183,9 @@ tool gave back.
 ### With `--check`
 
 The refresh token is redeemed, the account is checked and each upstream's tools are listed. Those
-are reads (redeeming is a `POST` by protocol, and stores nothing). No `tools/call` is sent. The
+are reads (redeeming is a `POST` by protocol, and stores nothing at a provider that does not
+rotate refresh tokens; one that does is not supported, and the play stops on it). No `tools/call`
+is sent. The
 report says of each call that it was not made and that nothing about it was proved; a tool the
 upstream does not list still fails the play.
 
@@ -192,6 +198,7 @@ upstream does not list still fails the play.
 | `expect: input_required` without `oauth_mcp_probe_elicitation: declared` | nothing, anywhere |
 | the refresh token is not redeemed | the one request to the token address |
 | the token belongs to another account, or its account cannot be read | the requests to the token and userinfo addresses; nothing upstream |
+| the OAuth server replaced the refresh token when it was redeemed | the one request to the token address; nothing upstream |
 
 ## Values stay out of sight
 

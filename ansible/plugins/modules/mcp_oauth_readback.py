@@ -19,6 +19,9 @@ description:
     server's O(servers[].allowed_tools). A key that is not granted a server must be refused it
     for lack of access, in the gateway's own words for that. No key may reach the credential
     route of any server, where the token that is stored for the key's user could be replaced.
+  - A granted key's tools count as inside the allow-list only when the whole list was seen. An
+    answer that says there is more (a C(nextCursor)) is not followed, and fails the pair as one
+    that could not be judged.
   - It fails closed. A pair of key and server that could not be judged (no answer, an error of
     the gateway's own, a refusal for another reason than lack of access) is a failure, not a
     pass and not a skip.

@@ -87,6 +87,8 @@ MASTER = "sk-made-up-master-key-000000000000"
 # The value of the n-th key the stand-in mints, and the user the agent keys are of.
 MINTED = "sk-made-up-minted-key-no-%04d-0000"
 OWNER = "owner-of-the-agent-keys"
+# JSON nested deeper than a reader goes: reading it raises RecursionError, not ValueError.
+TOO_DEEP = '{"a":' * 100000 + "1" + "}" * 100000
 CREDENTIAL_ROUTE = re.compile(r"/v1/mcp/server/([^/]+)/oauth-user-credential\Z")
 # A server that acts as a person, as a gateway's config.yaml declares it under a pinned id.
 PERSONAL = "example_mail"
@@ -207,10 +209,12 @@ class State:
         self.instead = {}  # path -> what a GET of it is answered with, whatever the gateway has
         self.hides = set()  # what an answer leaves out: "team permissions", "key permissions",
         # "key permission ids", "key groups in the list", "team groups", "totals",
-        # "organisation permissions"; and what an answer is about another record:
+        # "organisation permissions", "key names" (in the list of keys); and what an answer is
+        # about another record:
         # "team info of another", "organisation info of another"
         self.redirects = {}  # (method, path) -> the address it sends the asker on to
-        self.breaks = {}  # (method, path) -> after doing it: "an error" or "no answer", in order
+        self.breaks = {}  # (method, path) -> after doing it: "an error", "no answer" or
+        # "too deep" (HTTP 200 with JSON nested deeper than a reader goes), in order
         self.calls = []  # (method, path without its query), in order
         self.addresses = []  # each request's path as it came, query included
         self.headers = []  # each request's headers, names in lowercase
@@ -520,6 +524,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             del self.said
             if how == "an error":
                 return self.say(500, {"error": "the stand-in failed after doing it"})
+            if how == "too deep":
+                return self.say(200, TOO_DEEP)
             self.close_connection = True
             return None
         return self.answer(state, path, query, body)
@@ -625,6 +631,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 del row["object_permission_id"]
             if "key groups in the list" in state.hides:
                 del row["access_group_ids"]
+            if "key names" in state.hides:
+                row["key_alias"] = None
             rows.append(row)
         if asked.get("return_full_object") != "true":
             rows = [row["token"] for row in rows]  # the real one's default: the ids alone

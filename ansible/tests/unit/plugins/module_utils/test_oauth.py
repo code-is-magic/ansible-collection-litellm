@@ -146,7 +146,7 @@ def test_scope_problems_scopes_that_could_not_be_read_fail_closed():
 
 
 def test_scope_problems_scopes_that_could_not_be_read_still_name_what_is_not_mapped():
-    servers = SERVERS + [{"name": "other_tools", "allowed_tools": []}]
+    servers = SERVERS + [{"name": "other_tools", "allowed_tools": ["a_tool"]}]
     problems = oauth.scope_problems(
         servers, {"example_tools": {"list_things": [READ]}}, None
     )
@@ -156,14 +156,17 @@ def test_scope_problems_scopes_that_could_not_be_read_still_name_what_is_not_map
 
 
 @pytest.mark.parametrize("allowed", [[], None])
-def test_scope_problems_a_server_that_serves_every_tool_has_every_mapped_tool_checked(
-    allowed,
+@pytest.mark.parametrize("mapped", [{}, {"list_things": []}, None])
+def test_scope_problems_a_server_of_which_no_tool_was_checked_never_passes(
+    allowed, mapped
 ):
+    # F4 of review round 1: with no allowed tool and a mapping of {}, nothing was checked and
+    # nothing was said. A server is never passed with nothing checked, whatever is mapped for it.
     servers = [{"name": "example_tools", "allowed_tools": allowed}]
-    problems = oauth.scope_problems(servers, TOOL_SCOPES, [READ, WRITE])
-    assert problems == [
-        "server example_tools: the tool delete_thing needs the scope"
-        " https://scopes.example.com/things.delete, which the token was not granted"
+    tool_scopes = TOOL_SCOPES if mapped is None else {"example_tools": mapped}
+    assert oauth.scope_problems(servers, tool_scopes, [READ, WRITE, "all"]) == [
+        "server example_tools: allowed_tools is empty, so the scope of no tool of it was checked:"
+        " name the tools the gateway serves of it"
     ]
     assert oauth.scope_problems([{"name": "example_tools"}], TOOL_SCOPES, [READ]) != []
 
@@ -361,6 +364,7 @@ def test_redeem_returns_the_access_token_how_long_it_lasts_and_the_scopes_sorted
         "access_token": state.issued[-1],
         "expires_in": fake_oauth.LASTS,
         "scopes": ["email", READ, WRITE, "openid"],
+        "refresh_token_replaced": False,
     }
     assert answer["access_token"] in state.access_tokens
     assert state.calls == [("POST", "/token")]
@@ -676,3 +680,43 @@ def test_the_stand_in_plays_a_consent_through_as_a_browser_would(oauth_stand_in)
     assert answer["scopes"] == [READ, "openid"]
     with pytest.raises(oauth.OAuthError):
         exchanged(oauth_stand_in, code, redirect_uri=redirect_uri)
+
+
+def test_redeem_a_refresh_token_the_server_replaces_is_flagged_and_the_replacement_dropped(
+    oauth_stand_in,
+):
+    # F1 of review round 1: the replacement was dropped without a word, and the token that was
+    # sent had stopped working.
+    state = oauth_stand_in.state
+    state.rotates = "new"
+    answer = redeemed(oauth_stand_in)
+    (replacement,) = state.refresh_tokens
+    assert replacement != fake_oauth.REFRESH
+    assert answer["refresh_token_replaced"] is True
+    assert sorted(answer) == [
+        "access_token",
+        "expires_in",
+        "refresh_token_replaced",
+        "scopes",
+    ]
+    assert replacement not in json.dumps(answer)
+
+
+def test_redeem_the_same_refresh_token_carried_back_is_not_a_replacement(
+    oauth_stand_in,
+):
+    oauth_stand_in.state.rotates = "same"
+    answer = redeemed(oauth_stand_in)
+    assert answer["refresh_token_replaced"] is False
+    assert "refresh_token" not in answer
+
+
+def test_an_answer_nested_too_deep_to_read_is_an_error_of_its_own_words_and_no_traceback(
+    oauth_stand_in,
+):
+    # F2 of review round 1: json.loads raises RecursionError for it, which is no ValueError.
+    oauth_stand_in.state.userinfo = "too deep"
+    token = redeemed(oauth_stand_in)["access_token"]
+    with pytest.raises(oauth.OAuthError) as stopped:
+        oauth.account_of(oauth_stand_in.userinfo_url, token, timeout=10)
+    assert str(stopped.value) == "userinfo: the answer names no account (no email claim)"

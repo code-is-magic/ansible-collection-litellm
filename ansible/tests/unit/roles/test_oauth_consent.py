@@ -539,7 +539,10 @@ def test_runs_on_the_controller_a_play_on_two_hosts_asks_once_and_both_get_the_f
         ("what an error holds", "It never repeats an answer."),
         ("that a secret is not looked up", "the role never looks a secret up itself"),
         ("that whole declarations can be given", "Other fields are ignored"),
-        ("what a server that serves every tool has checked", "and knows of no other"),
+        (
+            "that a server needs its list of tools",
+            "it never passes a server with nothing checked",
+        ),
     ],
 )
 def test_documents_what_a_user_of_the_role_has_to_know(what, said):

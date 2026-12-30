@@ -12,6 +12,8 @@ argument_specs:
       - It never answers a request for confirmation.
       - In check mode the token is redeemed, its account is checked and each upstream's tools are
         listed. No call is sent, and the report says that nothing about a call was proved.
+      - Providers that rotate refresh tokens are not supported. A redeem that is answered with
+        another refresh token stops the play with nothing sent upstream.
     options:
       oauth_mcp_probe_credential:
         type: dict
@@ -78,7 +80,7 @@ argument_specs:
             description:
               - What counts as right. A JSON-RPC error's code such as C(-32021), or
                 C(input_required) with O(oauth_mcp_probe_elicitation=declared). Leave it out to
-                report the answer without judging it.
+                report the answer without judging it. An empty text is refused.
       oauth_mcp_probe_elicitation:
         type: str
         choices: [none, declared]

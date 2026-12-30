@@ -151,8 +151,9 @@ def address_problem(name, url):
 
 def expected(value):
     """What a caller counts as right for a call: None (nothing: report only), ``INPUT_REQUIRED``
-    or a JSON-RPC error's code as a number. Raises ValueError for anything else."""
-    if value is None or value == "":
+    or a JSON-RPC error's code as a number. Raises ValueError for anything else, an empty text
+    included: only a value that was left out means that nothing is expected."""
+    if value is None:
         return None
     if isinstance(value, bool):
         raise ValueError("not a JSON-RPC error code")
