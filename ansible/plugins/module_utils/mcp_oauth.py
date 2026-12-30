@@ -35,7 +35,14 @@ CREDENTIAL_FIELDS = (
 )
 # The gateway reads an empty list of models as every model, and this as none.
 NO_MODELS = "no-default-models"
-# Every credential route begins so. The seeding key is let reach nothing else.
+# Every credential route begins so, and the seeding key is let reach nothing that does not.
+# This is a prefix and so wider than the exact credential paths of the seeded servers, on purpose:
+# it is the one value that is proven against a real LiteLLM v1.112.2, and whether that version
+# matches an exact per-server path in allowed_routes is not tested. A guess that breaks the seed
+# is worse than a prefix. What else bounds the key: it is the key of a user who is no admin, it
+# lasts its lifetime at most, its own permissions name the seeded server ids only, and the run
+# that made it deletes it and proves it refused. A test holds the body of the request to this
+# list, so a widening is seen.
 CREDENTIAL_ROUTES = "/v1/mcp/server"
 ALIAS = "oauth-seed-%s-%s"
 MANAGED_BY = "richard_lynch.litellm.mcp_oauth_seed"

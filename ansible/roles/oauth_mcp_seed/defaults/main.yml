@@ -1,0 +1,13 @@
+---
+# The gateway's address, its master key, the user, the servers, the credentials and the scopes each
+# tool needs have no default: the caller gives each (meta/argument_specs.yml).
+
+# How long the seeding key lasts if it is not deleted. The same run deletes it and proves it gone;
+# this is what bounds the harm if that fails.
+oauth_mcp_seed_key_lifetime: 15m
+
+# Seconds to wait for each answer, of the gateway and of the OAuth server.
+oauth_mcp_seed_timeout: 30
+
+# Whether certificates are checked, the gateway's and the OAuth server's.
+oauth_mcp_seed_validate_certs: true

@@ -1,0 +1,674 @@
+#!/usr/bin/python
+# -*- coding: utf-8 -*-
+
+# GNU General Public License v3.0+ (see https://www.gnu.org/licenses/gpl-3.0.txt)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+from __future__ import annotations
+
+DOCUMENTATION = r"""
+---
+module: mcp_oauth_seed
+short_description: Store a person's upstream OAuth token in a LiteLLM gateway for the user who owns the agent keys
+version_added: "1.1.0"
+description:
+  - For MCP servers that act as a person (OAuth authorization code) and that the gateway already
+    serves, stores that person's upstream token for one gateway user. The gateway keeps such a
+    token per user and server and finds it by the user of the key that calls, so it is stored for
+    the user who owns the agent keys.
+  - It never registers or changes a server. A server is declared in the gateway's C(config.yaml)
+    or its database by other tooling, and is addressed here by its name and its pinned id.
+  - Before the gateway is asked anything, each refresh token is redeemed, the account it belongs
+    to must be the expected one, and every scope that an allowed tool needs (O(tool_scopes)) must
+    be among the scopes the token was granted. A failure names the server, the tool and the scope.
+    A token whose scopes cannot be read fails.
+  - Then the gateway's list of servers must show every declared O(servers[].server_id) under the
+    declared name. One it does not show fails the run.
+  - The gateway stores a credential for the user of the key that asks, and takes no user. So the
+    module makes a seeding key for O(user_id) with the master key. The key lasts O(key_lifetime),
+    has no model, and is let reach the credential routes and the seeded servers only. The module
+    stores each credential with it, then always deletes it and presents it once more to prove
+    that it is refused. A key that is not proved gone fails the run, also when the seed worked.
+  - A seed is a real write. An apply stores each credential again every time and reports
+    C(changed), whatever was stored before. The gateway does not show whose token it holds, so
+    after an apply the stored one is the checked one by construction.
+  - What it returns holds names and statuses only. It never holds a key (the seeding key's value
+    included), a token, a client secret, an account, or an answer of the gateway or of the OAuth
+    server.
+author:
+  - code-is-magic (@code-is-magic)
+attributes:
+  check_mode:
+    support: full
+    description:
+      - In check mode every check is made and nothing that writes is sent to the gateway. No key
+        is made and nothing is stored. The report says what an apply would seed.
+      - The refresh tokens are redeemed in check mode too. That is a C(POST) to the OAuth server
+        by protocol. It yields a short-lived access token and stores nothing anywhere.
+  diff_mode:
+    support: none
+    description: No diff is produced. What is stored is a token.
+options:
+  api_url:
+    description:
+      - The address of the gateway's admin API, for example C(http://127.0.0.1:4000).
+      - No redirect is followed and no proxy is used. The keys go to this address only.
+    type: str
+    required: true
+  master_key:
+    description:
+      - The gateway's master key. It reads the list of servers, and makes and deletes the seeding
+        key. It cannot store the credential itself, since the gateway stores for the caller's user.
+    type: str
+    required: true
+  user_id:
+    description:
+      - The gateway user the tokens are stored for. It is the user who owns the keys that are to
+        reach the servers. A key of another user does not find the token.
+    type: str
+    required: true
+  servers:
+    description: The servers to seed. Each must already be served by the gateway.
+    type: list
+    elements: dict
+    required: true
+    suboptions:
+      name:
+        description: The server's name in the gateway.
+        type: str
+        required: true
+      server_id:
+        description:
+          - The server's id in the gateway, as pinned in its C(config.yaml) or as the gateway gave
+            it. Letters, digits, hyphens and underscores.
+        type: str
+        required: true
+      allowed_tools:
+        description:
+          - The server's tools the gateway serves. Each must have an entry in O(tool_scopes), and
+            the token must have been granted every scope of that entry.
+          - Empty means the gateway serves every tool. Then every tool that O(tool_scopes) maps
+            for the server is checked.
+        type: list
+        elements: str
+        default: []
+      scopes:
+        description:
+          - The scopes the gateway is told the stored token has. At least one, and each must be
+            among the scopes the token was granted.
+        type: list
+        elements: str
+        required: true
+      credential:
+        description:
+          - Whose token is stored for the server. The name of an entry of O(credentials), never a
+            value.
+        type: str
+        required: true
+  credentials:
+    description:
+      - What each name in O(servers[].credential) stands for. A mapping of names to mappings with
+        C(client_id), C(client_secret), C(refresh_token), C(token_url), C(userinfo_url) and
+        C(account), each required.
+      - C(token_url) is where the refresh token is redeemed, and C(userinfo_url) says whose the
+        token is. Both must be C(https://), or C(http://) on a loopback host.
+      - C(account) is the account the token must belong to (the C(email) that C(userinfo_url)
+        gives), compared without regard to case. Neither it nor the account found is ever said.
+    type: dict
+    required: true
+  tool_scopes:
+    description:
+      - The scopes each tool needs, by the server's name and then the tool's. An empty list says
+        that a tool needs none.
+      - An allowed tool without an entry fails the run, and so does a server without one.
+    type: dict
+    required: true
+  key_lifetime:
+    description:
+      - How long the seeding key lasts if it is not deleted, as LiteLLM reads a lifetime (a number
+        and one of C(s), C(m), C(h), C(d)). It is deleted by the same run.
+    type: str
+    default: 15m
+  timeout:
+    description: Seconds to wait for each answer, of the gateway and of the OAuth server.
+    type: int
+    default: 30
+  validate_certs:
+    description: Whether certificates are checked, the gateway's and the OAuth server's.
+    type: bool
+    default: true
+notes:
+  - Give the task that calls this module C(no_log=true). The module marks its keys and
+    credentials itself, and its results hold none, but a task without it still shows where each
+    value came from.
+  - The seeding key's value never leaves the module. A report calls it by its name, which begins
+    C(oauth-seed-). That name is what to find it by in the gateway if a run says it was not deleted.
+"""
+
+EXAMPLES = r"""
+- name: Store the token of one account for the user who owns the agent keys
+  richard_lynch.litellm.mcp_oauth_seed:
+    api_url: http://127.0.0.1:4000
+    master_key: "{{ gateway_master_key }}"
+    user_id: agent-key-owner
+    servers:
+      - name: example_mail
+        server_id: example-mail
+        allowed_tools: [search_threads, get_thread]
+        scopes: ["https://mail.example.com/auth/mail.readonly"]
+        credential: mail
+    credentials:
+      mail:
+        client_id: "{{ oauth_client_id }}"
+        client_secret: "{{ oauth_client_secret }}"
+        refresh_token: "{{ oauth_refresh_token }}"
+        token_url: https://auth.example.com/token
+        userinfo_url: https://auth.example.com/userinfo
+        account: user@example.com
+    tool_scopes:
+      example_mail:
+        search_threads: ["https://mail.example.com/auth/mail.readonly"]
+        get_thread: ["https://mail.example.com/auth/mail.readonly"]
+  no_log: true
+  failed_when: false
+  register: seeded
+
+- name: Say what was checked and stored
+  ansible.builtin.debug:
+    var: seeded.report
+"""
+
+RETURN = r"""
+report:
+  description:
+    - What was checked, what an apply seeds or seeded, and what became of the seeding key.
+    - Names and statuses only.
+  returned: always
+  type: list
+  elements: str
+  sample:
+    - "server example_mail (example-mail): seeded for the user agent-key-owner"
+problems:
+  description: Why the run failed, one line per reason. Empty when it did not.
+  returned: always
+  type: list
+  elements: str
+seeded:
+  description: The names of the servers this run stored a credential for.
+  returned: always
+  type: list
+  elements: str
+would_seed:
+  description: The names of the servers an apply would store a credential for. In check mode only.
+  returned: always
+  type: list
+  elements: str
+seeding_key:
+  description: The name of the seeding key this run asked the gateway to make. Empty when it asked for none.
+  returned: always
+  type: str
+  sample: oauth-seed-20260102T030405-1a2b3c4d
+seeding_key_gone:
+  description:
+    - Whether no seeding key of this run is left. True when none was made, and when the one made
+      was deleted and proved refused. False when that could not be proved.
+  returned: always
+  type: bool
+failure:
+  description:
+    - Why the run failed, in the module's own words. Empty when it did not.
+    - The same text as C(msg) of a failed run. A caller that hides the task's own output
+      (C(no_log)) and lets it pass (C(failed_when=false)) reads it from here.
+  returned: always
+  type: str
+"""
+
+import re
+import secrets
+import time
+import traceback
+
+from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.richard_lynch.litellm.plugins.module_utils import (
+    mcp_oauth,
+    mcp_plan,
+    oauth,
+)
+from ansible_collections.richard_lynch.litellm.plugins.module_utils.gateway import (
+    Gateway,
+    GatewayError,
+    refused,
+)
+
+HIDDEN = "[hidden]"
+# What an id of a key looks like: the gateway makes it from the key's value (its SHA-256). Nothing
+# of that shape leaves the module.
+ID_OF_A_KEY = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])")
+NOTHING_ASKED = "nothing was asked of the gateway, and nothing was seeded"
+NOTHING_WRITTEN = "Nothing that writes was sent to the gateway: no key was made and nothing was seeded."
+LOOKED = (
+    "Only looked (check mode): no request that writes was sent to the gateway, no key was made and"
+    " nothing was seeded."
+)
+EVERY_TIME = (
+    "A seed is a real write: an apply stores each credential again and reports changed every"
+    " time, whatever was stored before. The gateway does not show whose token it holds."
+)
+
+
+class Stop(Exception):
+    """The run cannot go on: the message is this module's own words."""
+
+
+def argument_spec():
+    server = dict(
+        name=dict(type="str", required=True),
+        server_id=dict(type="str", required=True),
+        allowed_tools=dict(type="list", elements="str", default=[]),
+        scopes=dict(type="list", elements="str", required=True),
+        credential=dict(type="str", required=True, no_log=False),
+    )
+    return dict(
+        api_url=dict(type="str", required=True),
+        master_key=dict(type="str", required=True, no_log=True),
+        user_id=dict(type="str", required=True),
+        servers=dict(type="list", elements="dict", required=True, options=server),
+        credentials=dict(type="dict", required=True, no_log=True),
+        tool_scopes=dict(type="dict", required=True),
+        key_lifetime=dict(type="str", default="15m", no_log=False),
+        timeout=dict(type="int", default=30),
+        validate_certs=dict(type="bool", default=True),
+    )
+
+
+class Run:
+    """One run of the module: what it checked, what it stored and what it says."""
+
+    def __init__(self, params, check_mode, gateway=None):
+        self.servers = params["servers"]
+        self.credentials = params["credentials"]
+        self.tool_scopes = params["tool_scopes"]
+        self.user_id = params["user_id"]
+        self.lifetime = params["key_lifetime"]
+        self.check_mode = check_mode
+        self.master_key = params["master_key"]
+        self.api_url = params["api_url"]
+        self.timeout = params["timeout"]
+        self.validate_certs = params["validate_certs"]
+        self.gateway = gateway or Gateway(
+            self.api_url, self.master_key, self.timeout, self.validate_certs
+        )
+        self.cautions = mcp_plan.cautions(self.api_url, self.validate_certs)
+        self.asked = False
+        # Every value that was made or found on the way (a token, the account a token is of, the
+        # seeding key): none of them is ever said.
+        self.learned = []
+        self.result = {
+            "changed": False,
+            "report": [],
+            "problems": [],
+            "seeded": [],
+            "would_seed": [],
+            "seeding_key": "",
+            "seeding_key_gone": True,
+        }
+
+    def hide(self, text):
+        """``text`` without any value this run was given, made or found: the last line of defence,
+        for an answer that gave a value back as the name of something."""
+        hidden = [self.master_key, *self.learned]
+        for credential in self.credentials.values():
+            if isinstance(credential, dict):
+                hidden += [
+                    str(credential.get(field) or "")
+                    for field in ("client_secret", "refresh_token", "account")
+                ]
+        hidden += [mcp_plan.key_id(value) for value in hidden if value]
+        for value in sorted((each for each in hidden if each), key=len, reverse=True):
+            text = text.replace(value, HIDDEN)
+        return ID_OF_A_KEY.sub(HIDDEN, text)
+
+    def finished(self):
+        result = dict(self.result)
+        report = list(result["report"])
+        if not self.asked:
+            report.append(NOTHING_ASKED)
+        result["report"] = [
+            self.hide(line) for line in (self.cautions if self.asked else []) + report
+        ]
+        for field in ("problems", "seeded", "would_seed"):
+            result[field] = [self.hide(line) for line in result[field]]
+        result["seeding_key"] = self.hide(result["seeding_key"])
+        return result
+
+    def stop(self, problems, summary):
+        self.result["problems"] += problems
+        self.result["report"] += ["REFUSED: %s" % problem for problem in problems]
+        raise Stop("%s: %s" % (summary, "; ".join(problems)))
+
+    def check_declaration(self):
+        """Step 1: what was given, before anyone is asked anything."""
+        problems = mcp_oauth.seed_problems(
+            self.servers,
+            self.credentials,
+            self.tool_scopes,
+            self.user_id,
+            self.lifetime,
+            oauth.url_problem,
+        )
+        if not mcp_plan.ADDRESS.match(self.api_url):
+            problems.append(
+                "the gateway's address is not an http or https address without a login"
+            )
+        if problems:
+            self.stop(
+                problems,
+                "What was declared cannot be seeded, and nobody was asked anything",
+            )
+
+    def redeemed(self):
+        """Step 2: each credential that a server names, redeemed, and of the expected account.
+        The grants by the credential's name. A redeem is a POST by protocol and stores nothing."""
+        grants, problems = {}, []
+        for ref in sorted({server["credential"] for server in self.servers}):
+            credential = self.credentials[ref]
+            try:
+                grant = oauth.redeem(
+                    credential["token_url"],
+                    credential["client_id"],
+                    credential["client_secret"],
+                    credential["refresh_token"],
+                    self.timeout,
+                    self.validate_certs,
+                )
+                self.learned.append(str(grant.get("access_token") or ""))
+                account = oauth.account_of(
+                    credential["userinfo_url"],
+                    grant["access_token"],
+                    self.timeout,
+                    self.validate_certs,
+                )
+                self.learned.append(str(account or ""))
+            except oauth.OAuthError as error:
+                problems.append("credential %s: %s" % (ref, error))
+                continue
+            if not account or account != credential["account"].strip().lower():
+                problems.append(
+                    "credential %s: the refresh token is not a token of the expected account"
+                    " (neither account is said)" % ref
+                )
+                continue
+            grants[ref] = grant
+            self.result["report"].append(
+                "credential %s: the refresh token was redeemed and is of the expected account"
+                % ref
+            )
+        if problems:
+            self.stop(
+                problems,
+                "A token could not be checked or is not the expected account's, and nothing was"
+                " asked of the gateway",
+            )
+        return grants
+
+    def check_scopes(self, grants):
+        """Step 3: every scope an allowed tool needs, and every scope a server declares, is among
+        the scopes its token was granted."""
+        problems = []
+        for ref in sorted(grants):
+            mine = [server for server in self.servers if server["credential"] == ref]
+            granted = grants[ref].get("scopes")
+            problems += oauth.scope_problems(
+                [
+                    {"name": each["name"], "allowed_tools": each["allowed_tools"]}
+                    for each in mine
+                ],
+                self.tool_scopes,
+                granted,
+            )
+            problems += mcp_oauth.declared_scope_problems(mine, granted)
+        if problems:
+            self.stop(
+                problems,
+                "The scope check failed, and nothing was asked of the gateway",
+            )
+        self.result["report"].append(
+            "scopes: every scope that an allowed tool needs, and every scope a server declares, was"
+            " granted to its token"
+        )
+
+    def check_gateway(self):
+        """Step 4: the gateway serves every declared server under its declared id."""
+        self.asked = True
+        try:
+            listed = self.gateway.servers()
+        except GatewayError as error:
+            self.result["report"].append(NOTHING_WRITTEN)
+            self.stop(
+                [
+                    "the gateway's list of servers could not be read (%s), so no declared"
+                    " server is seen to be served" % error
+                ],
+                "Nothing was seeded",
+            )
+        problems = mcp_oauth.gateway_problems(self.servers, listed)
+        if problems:
+            self.result["report"].append(NOTHING_WRITTEN)
+            self.stop(problems, "The gateway does not serve what was declared")
+
+    def called(self, server):
+        return "server %s (%s)" % (server["name"], server["server_id"])
+
+    def unknown_mint(self, name, error):
+        """The gateway did not say whether it made the seeding key. Its value was never read, so
+        it cannot be deleted by value or presented. What can be known: its name. So a delete by
+        that name is sent, and the gateway's list of keys is read for the name."""
+        self.result["changed"] = True
+        self.result["seeding_key_gone"] = False
+        try:
+            deleted = "HTTP %s" % self.gateway.delete_key(alias=name)
+        except GatewayError:
+            deleted = "no answer"
+        try:
+            listed = any(row.get("key_alias") == name for row in self.gateway.keys())
+        except GatewayError:
+            listed = None
+        said = (
+            "the gateway did not confirm making it (%s), so its value was never read and it could"
+            " not be presented to prove it refused; a delete by its name answered %s"
+            % (error, deleted)
+        )
+        if listed is False:
+            self.result["seeding_key_gone"] = True
+            self.result["report"].append(
+                "seeding key %s: %s, and the gateway's list of keys shows no key of that name"
+                % (name, said)
+            )
+            self.stop(
+                [
+                    "the gateway did not confirm making the seeding key %s (%s); no key of that"
+                    " name is listed now" % (name, error)
+                ],
+                "Nothing was seeded",
+            )
+        how = "may exist: %s, and the gateway's list of keys %s" % (
+            said,
+            "still shows it" if listed else "could not be read",
+        )
+        self.stop(
+            [mcp_oauth.not_deleted(name, self.lifetime, how)], "Nothing was seeded"
+        )
+
+    def delete(self, name, value):
+        """Step 8: delete the seeding key and prove it refused. None when it is proved gone, or
+        the failure. It raises nothing: it runs whatever became of the seed."""
+        try:
+            try:
+                deleted = "HTTP %s" % self.gateway.delete_key(value=value)
+            except GatewayError:
+                deleted = "no answer"
+            # With an empty body: a key that still works reaches validation and stores nothing.
+            proof = self.gateway.credential_route(self.servers[0]["server_id"], value)
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            # Its kind, never its text. The key is not proved gone, and that is what is said.
+            return mcp_oauth.not_deleted(
+                name,
+                self.lifetime,
+                "could not be seen to be gone (%s)" % type(error).__name__,
+            )
+        if proof in mcp_oauth.DENIED:
+            self.result["seeding_key_gone"] = True
+            self.result["report"].append(
+                "seeding key %s: deleted (the delete answered %s) and proved gone: presented once"
+                " more, it is refused (HTTP %s)" % (name, deleted, proof)
+            )
+            return None
+        return mcp_oauth.not_deleted(
+            name,
+            self.lifetime,
+            "is not proved gone: the delete answered %s, and presented once more with an empty"
+            " body it was answered %s, not 401 or 403"
+            % (deleted, "HTTP %s" % proof if proof is not None else "nothing"),
+        )
+
+    def store(self, value, grants):
+        """Step 7: each server's credential, with the seeding key. The failure, or None."""
+        for place, server in enumerate(self.servers):
+            try:
+                self.gateway.store_credential(
+                    server["server_id"],
+                    value,
+                    mcp_oauth.credential_body(
+                        grants[server["credential"]],
+                        self.credentials[server["credential"]]["refresh_token"],
+                        server["scopes"],
+                    ),
+                )
+            except GatewayError as error:
+                if refused(error):
+                    wrong = "%s: the gateway refused to store its credential (%s)" % (
+                        self.called(server),
+                        error,
+                    )
+                else:
+                    wrong = (
+                        "%s: the gateway did not confirm storing its credential (%s); it may have"
+                        " been stored all the same" % (self.called(server), error)
+                    )
+                self.result["report"].append("WRONG: %s" % wrong)
+                self.result["report"] += [
+                    "%s: not attempted" % self.called(each)
+                    for each in self.servers[place + 1 :]
+                ]
+                return wrong
+            self.result["seeded"].append(server["name"])
+            self.result["report"].append(
+                "%s: seeded for the user %s, with the token of the credential %s"
+                % (self.called(server), self.user_id, server["credential"])
+            )
+        return None
+
+    def seed(self, grants):
+        """Steps 6 to 8: make the seeding key, store with it, and always delete it."""
+        name = mcp_oauth.alias(
+            time.strftime("%Y%m%dT%H%M%S", time.gmtime()), secrets.token_hex(4)
+        )
+        self.result["seeding_key"] = name
+        body = mcp_oauth.mint_body(
+            self.user_id,
+            self.lifetime,
+            [server["server_id"] for server in self.servers],
+            name,
+        )
+        value = None
+        try:
+            value = self.gateway.mint_key(body)
+        except GatewayError as error:
+            if refused(error):
+                self.result["report"].append(NOTHING_WRITTEN)
+                self.stop(
+                    [
+                        "the gateway refused to make the seeding key (%s), so none was made"
+                        % error
+                    ],
+                    "Nothing was seeded",
+                )
+            self.unknown_mint(name, error)
+        self.learned.append(value)
+        self.result["changed"] = True
+        self.result["seeding_key_gone"] = False
+        self.result["report"].append(
+            "seeding key %s: made for the user %s, to last %s, for the credential routes of the"
+            " declared servers only" % (name, self.user_id, self.lifetime)
+        )
+        problems = []
+        try:
+            wrong = self.store(value, grants)
+            if wrong:
+                problems.append(wrong)
+        finally:
+            # Whatever became of the seed, an error nobody expected included.
+            left = self.delete(name, value)
+            if left:
+                problems.append(left)
+                self.result["problems"].append(left)
+                self.result["report"].append("WRONG: %s" % left)
+        self.result["report"].append(EVERY_TIME)
+        if problems:
+            self.result["problems"] = problems
+            raise Stop("; ".join(problems))
+
+    def run(self):
+        self.check_declaration()
+        grants = self.redeemed()
+        self.check_scopes(grants)
+        self.check_gateway()
+        if self.check_mode:
+            self.result["would_seed"] = [server["name"] for server in self.servers]
+            self.result["changed"] = True
+            self.result["report"] += [
+                "%s: served by the gateway; an apply seeds it for the user %s, with the token of"
+                " the credential %s"
+                % (self.called(server), self.user_id, server["credential"])
+                for server in self.servers
+            ]
+            self.result["report"] += [LOOKED, EVERY_TIME]
+            return
+        self.seed(grants)
+
+
+def carried_out(run):
+    """Run it. The result as it leaves the module: ``failure`` says why it failed, or nothing."""
+    try:
+        run.run()
+        failure = ""
+    except (Stop, GatewayError) as stop:
+        failure = str(stop).rstrip(".") + "."
+        if isinstance(stop, GatewayError):
+            run.result["problems"].append(str(stop))
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        # Its kind and where, never its text: an error can quote what it was handling.
+        where = traceback.extract_tb(error.__traceback__)[-1]
+        failure = "The module failed: %s at %s line %s." % (
+            type(error).__name__,
+            where.name,
+            where.lineno,
+        )
+        # What was already found stays said: a seeding key that is not proved gone above all.
+        failure = " ".join([failure] + ["%s." % each for each in run.result["problems"]])
+        run.result["problems"].append(failure)
+    result = run.finished()
+    result["failure"] = run.hide(failure)
+    return result
+
+
+def main():
+    module = AnsibleModule(argument_spec=argument_spec(), supports_check_mode=True)
+    result = carried_out(Run(module.params, module.check_mode))
+    if result["failure"]:
+        module.fail_json(msg=result["failure"], **result)
+    module.exit_json(**result)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: "code-is-magic"
+  description: Store a person's upstream OAuth token in a LiteLLM gateway for the user who owns the agent keys.
+  license: GPL-3.0-or-later
+  min_ansible_version: "2.19"
+  platforms:
+    - name: Debian
+      versions:
+        - all
+  galaxy_tags: [litellm, mcp, gateway, oauth]
+dependencies: []
