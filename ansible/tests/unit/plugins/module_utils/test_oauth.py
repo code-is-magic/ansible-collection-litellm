@@ -599,6 +599,39 @@ def test_account_of_an_answer_that_names_no_account_is_an_error_without_its_text
     assert said(oauth_stand_in, stopped.value, access) == problem
 
 
+@pytest.mark.parametrize("verified", [True, "true"])
+def test_account_of_an_address_the_answer_says_is_verified_counts(oauth_stand_in, verified):
+    oauth_stand_in.state.verified = verified
+    access = redeemed(oauth_stand_in)["access_token"]
+    assert oauth.account_of(oauth_stand_in.userinfo_url, access, 10) == fake_oauth.ACCOUNT
+
+
+@pytest.mark.parametrize("verified", [False, "false", "True", "yes", 1, 0, "", [True], {}])
+def test_account_of_an_address_that_is_not_verified_is_refused_in_own_words(
+    oauth_stand_in, verified
+):
+    oauth_stand_in.state.verified = verified
+    access = redeemed(oauth_stand_in)["access_token"]
+    with pytest.raises(oauth.OAuthError) as stopped:
+        oauth.account_of(oauth_stand_in.userinfo_url, access, 10)
+    assert said(oauth_stand_in, stopped.value, access) == (
+        "userinfo: the account's address is not verified"
+    )
+
+
+def test_account_of_an_answer_that_does_not_say_whether_the_address_is_verified_fails_closed(
+    oauth_stand_in,
+):
+    oauth_stand_in.state.verified = None
+    access = redeemed(oauth_stand_in)["access_token"]
+    with pytest.raises(oauth.OAuthError) as stopped:
+        oauth.account_of(oauth_stand_in.userinfo_url, access, 10)
+    assert said(oauth_stand_in, stopped.value, access) == (
+        "userinfo: the answer does not say whether the account's address is verified (no"
+        " email_verified claim), so it is not taken for the account's own"
+    )
+
+
 def test_account_of_a_token_the_server_does_not_know_is_not_quoted_back(oauth_stand_in):
     stranger = "made-up-access-token-of-a-stranger-000"
     with pytest.raises(oauth.OAuthError) as stopped:

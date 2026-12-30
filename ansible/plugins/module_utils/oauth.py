@@ -282,7 +282,15 @@ def exchange(
 
 
 def account_of(userinfo_url, access_token, timeout=30, validate_certs=True):
-    """The `email` claim of userinfo, lower-cased. Raises OAuthError when it cannot be read."""
+    """The `email` claim of userinfo, lower-cased. Raises OAuthError when it cannot be read.
+
+    The address counts only when the answer says that it is verified: ``email_verified`` is true
+    (the boolean, or the text "true" as some providers send it). One that is there and not true is
+    refused as not verified: a provider that lets an account claim an address it does not hold
+    would otherwise pass for someone else. An answer with no ``email_verified`` at all is refused
+    too (fail closed): whether the address is the account's own was not said, and a check that
+    could not be made is not a pass. A provider that never sends the claim cannot be used here.
+    """
     if not isinstance(access_token, str) or not access_token:
         raise OAuthError("%s: there is no access token to ask with" % USERINFO)
     status, text = _ask(
@@ -294,12 +302,21 @@ def account_of(userinfo_url, access_token, timeout=30, validate_certs=True):
     )
     if status != OK:
         raise OAuthError("%s: HTTP %s" % (USERINFO, status), status)
-    answer = _object(text)
-    email = (answer or {}).get("email")
+    answer = _object(text) or {}
+    email = answer.get("email")
     if not isinstance(email, str) or not email.strip():
         raise OAuthError(
             "%s: the answer names no account (no email claim)" % USERINFO, status
         )
+    if "email_verified" not in answer:
+        raise OAuthError(
+            "%s: the answer does not say whether the account's address is verified (no"
+            " email_verified claim), so it is not taken for the account's own" % USERINFO,
+            status,
+        )
+    verified = answer["email_verified"]
+    if verified is not True and verified != "true":
+        raise OAuthError("%s: the account's address is not verified" % USERINFO, status)
     return email.strip().lower()
 
 
