@@ -23,7 +23,7 @@
   ansible.builtin.debug:
     msg: "{{ oauth_mcp_seed_seeded.report | default(['The module gave no report.'], true) }}"
 
-- name: Stop unless every token was checked and seeded and the seeding key is proved gone
+- name: Stop unless every token was checked and seeded and the seeding key is gone
   ansible.builtin.assert:
     that:
       - oauth_mcp_seed_seeded.failure is defined

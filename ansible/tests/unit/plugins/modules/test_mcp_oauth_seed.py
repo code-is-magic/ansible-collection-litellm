@@ -1,0 +1,802 @@
+# GNU General Public License v3.0+ (see https://www.gnu.org/licenses/gpl-3.0.txt)
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The mcp_oauth_seed module against the stand-in gateway (tests/unit/conftest.py) and the stand-in
+OAuth server (tests/unit/fake_oauth.py).
+
+Each test's name begins with the point it proves:
+
+- ``seeds``: the token is checked, stored for the user through a seeding key, and the key is gone.
+- ``checks_before_it_seeds``: a wrong account, a refused token, a missing scope and a server the
+  gateway does not serve each stop the run before anything that writes is sent to the gateway.
+- ``looks_before_it_changes``: check mode sends the gateway nothing that writes.
+- ``always_deletes_the_key``: whatever became of the seed, the key is deleted and proved refused,
+  and a key that is not proved gone fails the run.
+- ``keeps_values_out_of_sight``: nothing it returns holds a key, a token, a secret or an account.
+
+Every run of every test passes through ``carried_out`` below, which fails on any such value in the
+result and on anything shaped like the id of a key.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+from ansible.module_utils.testing import patch_module_args
+from ansible_collections.richard_lynch.litellm.plugins.module_utils import (
+    mcp_oauth,
+)
+from ansible_collections.richard_lynch.litellm.plugins.modules import mcp_oauth_seed
+from ansible_collections.richard_lynch.litellm.tests.unit import fake_oauth
+
+oauth_stand_in = fake_oauth.oauth_stand_in
+
+HASH_SHAPED = re.compile(r"[0-9A-Fa-f]{64}")
+READ = "https://scopes.example.com/things.read"
+WRITE = "https://scopes.example.com/things.write"
+SERVERS = ("GET", "/v1/mcp/server")
+MINT = ("POST", "/key/generate")
+DELETE = ("POST", "/key/delete")
+KEYS = ("GET", "/key/list")
+STORE = ("POST", "/v1/mcp/server/pinned-id-of-example_mail/oauth-user-credential")
+ALIAS = re.compile(r"oauth-seed-[0-9]{8}T[0-9]{6}-[0-9a-f]{8}\Z")
+
+
+def params(kit, url, oauth, **changed):
+    given = {
+        "api_url": url,
+        "master_key": kit.MASTER,
+        "user_id": kit.OWNER,
+        "servers": [
+            {
+                "name": kit.PERSONAL,
+                "server_id": kit.PERSONAL_ID,
+                "allowed_tools": list(kit.PERSONAL_TOOLS),
+                "scopes": [READ],
+                "credential": "mail",
+            }
+        ],
+        "credentials": {
+            "mail": {
+                "client_id": fake_oauth.CLIENT_ID,
+                "client_secret": fake_oauth.CLIENT_SECRET,
+                "refresh_token": fake_oauth.REFRESH,
+                "token_url": oauth.token_url,
+                "userinfo_url": oauth.userinfo_url,
+                "account": "User@Example.com",
+            }
+        },
+        "tool_scopes": {kit.PERSONAL: {"search_threads": [READ], "get_thread": [READ]}},
+        "key_lifetime": "15m",
+        "timeout": 10,
+        "validate_certs": True,
+    }
+    given.update(changed)
+    return given
+
+
+def secret_values(stand_in, kit, oauth):
+    return [
+        *kit.VALUES,
+        *stand_in.state.keys,
+        *stand_in.state.minted,
+        *oauth.state.secrets(),
+        fake_oauth.ACCOUNT,
+        fake_oauth.OTHER_ACCOUNT,
+        "User@Example.com",
+    ]
+
+
+def carried_out(stand_in, kit, oauth, check=False, **changed):
+    """One run of the module. Whatever it returns holds no value."""
+    run = mcp_oauth_seed.Run(params(kit, stand_in.url, oauth, **changed), check)
+    result = mcp_oauth_seed.carried_out(run)
+    said = json.dumps(result)
+    for value in secret_values(stand_in, kit, oauth):
+        assert value not in said
+    assert not HASH_SHAPED.search(said), HASH_SHAPED.search(said).group(0)
+    assert (result["failure"] == "") is (result["problems"] == [])
+    return result
+
+
+def no_key_is_left(state):
+    """No key the stand-in minted is still there."""
+    return not [row for row in state.keys.values() if row.get("metadata")]
+
+
+def test_seeds_a_server_that_is_only_in_config_for_the_user_through_a_key_that_is_then_gone(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["failure"] == "", result["failure"]
+    assert (result["changed"], result["seeded"]) == (True, ["example_mail"])
+    assert result["seeding_key_gone"] is True
+    assert ALIAS.match(result["seeding_key"])
+    # Checked first, then: read, mint, store, delete, and the deleted key presented once more.
+    assert state.calls == [SERVERS, MINT, STORE, DELETE, STORE]
+    stored = state.stored[(kit.OWNER, kit.PERSONAL_ID)]
+    assert stored["refresh_token"] == fake_oauth.REFRESH
+    assert stored["access_token"] in oauth_stand_in.state.access_tokens
+    assert (stored["expires_in"], stored["scopes"]) == (fake_oauth.LASTS, [READ])
+    assert state.asked_to_delete == [{"keys": [state.minted[0]]}]
+    assert no_key_is_left(state)
+    name = result["seeding_key"]
+    assert result["report"] == [
+        "credential mail: the refresh token was redeemed and is of the expected account",
+        "scopes: every scope that an allowed tool needs, and every scope a server declares, was"
+        " granted to its token",
+        "seeding key %s: made for the user %s, to last 15m, let reach the gateway's"
+        " server-management routes (/v1/mcp/server and under) and, of the servers, the declared"
+        " ones only" % (name, kit.OWNER),
+        "server example_mail (pinned-id-of-example_mail): seeded for the user %s, with the token"
+        " of the credential mail" % kit.OWNER,
+        "seeding key %s: deleted (the delete answered HTTP 200) and proved gone: it was admitted"
+        " to the credential route before, and presented once more it is refused (HTTP 401)"
+        % name,
+        mcp_oauth_seed.EVERY_TIME,
+    ]
+
+
+def test_seeds_with_a_key_of_the_user_for_these_routes_these_servers_and_this_lifetime_only(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    state.configure("example_files", "pinned-id-of-example_files", ["read_file"])
+    result = carried_out(stand_in, kit, oauth_stand_in, key_lifetime="5m")
+    assert result["failure"] == "", result["failure"]
+    # The body of the one request that makes the key, whole: a later widening is seen here.
+    assert state.asked_to_mint == [
+        {
+            "user_id": kit.OWNER,
+            "key_alias": result["seeding_key"],
+            "duration": "5m",
+            "models": ["no-default-models"],
+            "allowed_routes": ["/v1/mcp/server"],
+            # The seeded server alone: not the other one the gateway serves.
+            "object_permission": {"mcp_servers": [kit.PERSONAL_ID]},
+            "metadata": {
+                "managed_by": "richard_lynch.litellm.mcp_oauth_seed",
+                "purpose": mcp_oauth.PURPOSE,
+            },
+        }
+    ]
+    assert list(state.stored) == [(kit.OWNER, kit.PERSONAL_ID)]
+
+
+def test_seeds_again_on_every_apply_and_reports_changed_every_time(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    first = carried_out(stand_in, kit, oauth_stand_in)
+    token = state.stored[(kit.OWNER, kit.PERSONAL_ID)]["access_token"]
+    second = carried_out(stand_in, kit, oauth_stand_in)
+    assert (first["changed"], second["changed"]) == (True, True)
+    assert second["failure"] == ""
+    assert state.stored[(kit.OWNER, kit.PERSONAL_ID)]["access_token"] != token
+    assert first["seeding_key"] != second["seeding_key"]
+    assert mcp_oauth_seed.EVERY_TIME in second["report"]
+    assert no_key_is_left(state)
+
+
+def test_seeds_two_servers_of_two_credentials_each_with_its_own_token(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    state.configure("example_files", "pinned-id-of-example_files", ["read_file"])
+    given = params(kit, stand_in.url, oauth_stand_in)
+    given["servers"].append(
+        {
+            "name": "example_files",
+            "server_id": "pinned-id-of-example_files",
+            "allowed_tools": [],
+            "scopes": [WRITE],
+            "credential": "files",
+        }
+    )
+    given["credentials"]["files"] = dict(given["credentials"]["mail"])
+    given["tool_scopes"]["example_files"] = {"read_file": [WRITE], "list_files": []}
+    result = mcp_oauth_seed.carried_out(mcp_oauth_seed.Run(given, False))
+    assert result["failure"] == "", result["failure"]
+    assert result["seeded"] == ["example_mail", "example_files"]
+    assert state.asked_to_mint[0]["object_permission"] == {
+        "mcp_servers": sorted([kit.PERSONAL_ID, "pinned-id-of-example_files"])
+    }
+    # One redeem per credential, not per server.
+    assert oauth_stand_in.state.calls.count(("POST", "/token")) == 2
+    assert len(state.stored) == 2
+    assert no_key_is_left(state)
+
+
+def test_looks_before_it_changes_check_mode_sends_the_gateway_one_read_and_says_what_an_apply_seeds(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    result = carried_out(stand_in, kit, oauth_stand_in, check=True)
+    assert result["failure"] == "", result["failure"]
+    assert state.calls == [SERVERS]
+    assert (state.stored, state.minted, state.asked_to_delete) == ({}, [], [])
+    assert (result["changed"], result["would_seed"], result["seeded"]) == (
+        True,
+        ["example_mail"],
+        [],
+    )
+    assert (result["seeding_key"], result["seeding_key_gone"]) == ("", True)
+    # The token is redeemed and its account read in check mode too: neither is the gateway's.
+    assert oauth_stand_in.state.calls == [("POST", "/token"), ("GET", "/userinfo")]
+    assert result["report"][-3:] == [
+        "server example_mail (pinned-id-of-example_mail): served by the gateway; an apply seeds"
+        " it for the user %s, with the token of the credential mail" % kit.OWNER,
+        mcp_oauth_seed.LOOKED,
+        mcp_oauth_seed.EVERY_TIME,
+    ]
+
+
+def refused(stand_in, kit, oauth, said, asked_of_the_gateway=(), **changed):
+    """A run, in check mode and out of it, that stops before anything that writes is sent."""
+    for check in (True, False):
+        del stand_in.state.calls[:]
+        result = carried_out(stand_in, kit, oauth, check=check, **changed)
+        assert said in result["problems"], result["problems"]
+        assert said in result["failure"]
+        assert "REFUSED: %s" % said in result["report"]
+        assert stand_in.state.calls == list(asked_of_the_gateway)
+        assert (stand_in.state.stored, stand_in.state.minted) == ({}, [])
+        assert (result["changed"], result["seeded"]) == (False, [])
+        assert result["seeding_key_gone"] is True
+    return result
+
+
+def test_checks_before_it_seeds_a_missing_scope_names_the_tool_and_the_scope(
+    stand_in, kit, oauth_stand_in
+):
+    stand_in.state.configure()
+    tool_scopes = {kit.PERSONAL: {"search_threads": [READ], "get_thread": ["mail.all"]}}
+    result = refused(
+        stand_in,
+        kit,
+        oauth_stand_in,
+        "server example_mail: the tool get_thread needs the scope mail.all, which the token was"
+        " not granted",
+        tool_scopes=tool_scopes,
+    )
+    assert result["failure"].startswith(
+        "The scope check failed, and nothing was asked of the gateway"
+    )
+    assert result["report"][-1] == mcp_oauth_seed.NOTHING_ASKED
+
+
+def test_checks_before_it_seeds_an_allowed_tool_without_an_entry_fails(
+    stand_in, kit, oauth_stand_in
+):
+    stand_in.state.configure()
+    refused(
+        stand_in,
+        kit,
+        oauth_stand_in,
+        "server example_mail: the tool get_thread has no entry in tool_scopes, so the scope it"
+        " needs is not known (an entry of [] says that it needs none)",
+        tool_scopes={kit.PERSONAL: {"search_threads": [READ]}},
+    )
+
+
+def test_checks_before_it_seeds_a_scope_the_server_declares_and_the_token_lacks_fails(
+    stand_in, kit, oauth_stand_in
+):
+    stand_in.state.configure()
+    server = dict(
+        params(kit, stand_in.url, oauth_stand_in)["servers"][0], scopes=["mail.all"]
+    )
+    refused(
+        stand_in,
+        kit,
+        oauth_stand_in,
+        "server example_mail: it declares the scope mail.all, which the token was not granted",
+        servers=[server],
+    )
+
+
+def test_checks_before_it_seeds_a_token_whose_scopes_cannot_be_read_fails(
+    stand_in, kit, oauth_stand_in
+):
+    stand_in.state.configure()
+    oauth_stand_in.state.says_scope = False
+    refused(
+        stand_in,
+        kit,
+        oauth_stand_in,
+        "the token's scopes could not be read, so no tool's scope is seen to be granted",
+    )
+
+
+def test_checks_before_it_seeds_a_token_of_another_account_fails_and_neither_account_is_said(
+    stand_in, kit, oauth_stand_in
+):
+    stand_in.state.configure()
+    oauth_stand_in.state.account = fake_oauth.OTHER_ACCOUNT
+    result = refused(
+        stand_in,
+        kit,
+        oauth_stand_in,
+        "credential mail: the refresh token is not a token of the expected account (neither"
+        " account is said)",
+    )
+    assert "example.com" not in json.dumps(result)
+
+
+def test_checks_before_it_seeds_a_refresh_token_the_oauth_server_refuses_fails(
+    stand_in, kit, oauth_stand_in
+):
+    stand_in.state.configure()
+    oauth_stand_in.state.refuses = "refresh"
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert len(result["problems"]) == 1
+    assert result["problems"][0].startswith("credential mail: ")
+    assert "invalid_grant" in result["problems"][0]
+    assert result["failure"].startswith(
+        "A token could not be checked or is not the expected account's, and nothing was asked"
+        " of the gateway"
+    )
+    assert stand_in.state.calls == []
+    assert result["changed"] is False
+
+
+@pytest.mark.parametrize("userinfo", ["no email", "not JSON", "an error"])
+def test_checks_before_it_seeds_an_account_that_cannot_be_read_fails(
+    stand_in, kit, oauth_stand_in, userinfo
+):
+    stand_in.state.configure()
+    oauth_stand_in.state.userinfo = userinfo
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["failure"] != ""
+    assert result["problems"][0].startswith("credential mail: ")
+    assert stand_in.state.calls == []
+
+
+def test_checks_before_it_seeds_a_server_id_the_gateway_does_not_serve_fails(
+    stand_in, kit, oauth_stand_in
+):
+    # Nothing configured: the gateway's list does not show the pinned id.
+    result = refused(
+        stand_in,
+        kit,
+        oauth_stand_in,
+        "server example_mail: the gateway's list of servers shows no server with the declared"
+        " server_id (pinned-id-of-example_mail), so nothing is seeded for it",
+        asked_of_the_gateway=[SERVERS],
+    )
+    assert mcp_oauth_seed.NOTHING_WRITTEN in result["report"]
+
+
+def test_checks_before_it_seeds_a_server_id_the_gateway_has_under_another_name_fails(
+    stand_in, kit, oauth_stand_in
+):
+    stand_in.state.configure("example_calendar", kit.PERSONAL_ID)
+    refused(
+        stand_in,
+        kit,
+        oauth_stand_in,
+        "server example_mail: the gateway has its server_id (pinned-id-of-example_mail) under"
+        " another name, so it is not the server that was declared",
+        asked_of_the_gateway=[SERVERS],
+    )
+
+
+def test_checks_before_it_seeds_a_list_of_servers_that_cannot_be_read_fails(
+    stand_in, kit, oauth_stand_in
+):
+    stand_in.state.configure()
+    result = carried_out(stand_in, kit, oauth_stand_in, master_key="sk-not-the-master")
+    assert result["problems"] == [
+        "the gateway's list of servers could not be read (GET /v1/mcp/server: HTTP 401), so no"
+        " declared server is seen to be served"
+    ]
+    assert stand_in.state.calls == [SERVERS]
+
+
+@pytest.mark.parametrize(
+    ("changed", "said"),
+    [
+        (
+            {"key_lifetime": "a while"},
+            "the seeding key's lifetime is not a number and one of s, m, h, d (15m, say)",
+        ),
+        ({"user_id": ""}, "the user to seed for (user_id) is empty"),
+        (
+            {"key_lifetime": "2h"},
+            "the seeding key's lifetime is longer than one hour: the key is deleted by the run"
+            " that makes it, and may not outlast a failed delete by more",
+        ),
+        (
+            {"api_url": "ftp://gateway.example.com"},
+            "the gateway's address: the address must be https://, or http:// only on a loopback"
+            " host (127.0.0.1, ::1, localhost), without a login in it, so a credential never"
+            " crosses the network in clear",
+        ),
+        (
+            # The master key and a person's refresh token would cross the network in clear.
+            {"api_url": "http://gateway.example.com:4000"},
+            "the gateway's address: the address must be https://, or http:// only on a loopback"
+            " host (127.0.0.1, ::1, localhost), without a login in it, so a credential never"
+            " crosses the network in clear",
+        ),
+    ],
+)
+def test_checks_before_it_seeds_a_declaration_that_cannot_be_seeded_asks_nobody(
+    stand_in, kit, oauth_stand_in, changed, said
+):
+    stand_in.state.configure()
+    result = carried_out(stand_in, kit, oauth_stand_in, **changed)
+    assert said in result["problems"]
+    assert result["failure"].startswith(
+        "What was declared cannot be seeded, and nobody was asked anything"
+    )
+    assert (stand_in.state.calls, oauth_stand_in.state.calls) == ([], [])
+
+
+def test_checks_before_it_seeds_a_token_address_that_is_not_https_asks_nobody(
+    stand_in, kit, oauth_stand_in
+):
+    stand_in.state.configure()
+    given = params(kit, stand_in.url, oauth_stand_in)
+    given["credentials"]["mail"]["token_url"] = "http://auth.example.com/token"
+    result = carried_out(
+        stand_in, kit, oauth_stand_in, credentials=given["credentials"]
+    )
+    assert len(result["problems"]) == 1
+    assert "the token address of the credential mail" in result["problems"][0]
+    assert (stand_in.state.calls, oauth_stand_in.state.calls) == ([], [])
+
+
+def not_deleted(result, state):
+    """The run failed on a seeding key that is not proved gone, and said which."""
+    name = result["seeding_key"]
+    wrong = [each for each in result["problems"] if "seeding key not deleted" in each]
+    assert len(wrong) == 1, result["problems"]
+    assert wrong[0].startswith("seeding key not deleted: the key called %s " % name)
+    assert "It was made to last 15m" in wrong[0]
+    assert wrong[0] in result["failure"]
+    assert "WRONG: %s" % wrong[0] in result["report"]
+    assert result["seeding_key_gone"] is False
+    assert DELETE in state.calls
+    return wrong[0]
+
+
+def test_always_deletes_the_key_a_delete_that_deletes_nothing_fails_a_seed_that_worked(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    state.keeps_deleted_keys = True
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    wrong = not_deleted(result, state)
+    assert (
+        "the delete answered HTTP 200, and presented once more with an empty body it was"
+        " answered HTTP 422, not 401 or 403"
+    ) in wrong
+    # The seed itself worked, and is said to have: the run fails all the same.
+    assert result["seeded"] == ["example_mail"]
+    assert (kit.OWNER, kit.PERSONAL_ID) in state.stored
+    assert state.calls == [SERVERS, MINT, STORE, DELETE, STORE]
+
+
+def test_always_deletes_the_key_a_delete_that_errors_and_leaves_the_key_fails_the_run(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    state.fails[DELETE] = [500]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    wrong = not_deleted(result, state)
+    assert "the delete answered HTTP 500" in wrong
+    assert result["seeded"] == ["example_mail"]
+
+
+def test_always_deletes_the_key_a_delete_that_errors_after_deleting_passes_by_the_list_of_keys(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    # The gateway deletes the key and then fails to say so.
+    state.breaks[DELETE] = ["an error"]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["failure"] == "", result["failure"]
+    assert result["seeding_key_gone"] is True
+    # An unconfirmed delete is not taken for done because the key is refused: the list is read.
+    assert state.calls == [SERVERS, MINT, STORE, DELETE, STORE, KEYS]
+    assert (
+        "seeding key %s: gone. The gateway did not confirm the delete (HTTP 500) (presented once"
+        " more: HTTP 401), so the gateway's list of keys was read with the master key, and it"
+        " shows no key of that name" % result["seeding_key"]
+    ) in result["report"]
+    assert no_key_is_left(state)
+
+
+def test_always_deletes_the_key_a_proof_nobody_answers_is_made_up_for_by_the_list_of_keys(
+    stand_in, kit, oauth_stand_in, monkeypatch
+):
+    state = stand_in.state
+    state.configure()
+    route = mcp_oauth_seed.Gateway.credential_route
+
+    def unanswered(self, server_id, key):
+        # The deleted key is presented, and the answer is lost on the way back.
+        route(self, server_id, key)
+        return None
+
+    monkeypatch.setattr(mcp_oauth_seed.Gateway, "credential_route", unanswered)
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["failure"] == "", result["failure"]
+    assert state.calls == [SERVERS, MINT, STORE, DELETE, STORE, KEYS]
+    assert (
+        "seeding key %s: gone. The key could not be presented once more (no answer) (presented"
+        " once more: nothing), so the gateway's list of keys was read with the master key, and"
+        " it shows no key of that name" % result["seeding_key"]
+    ) in result["report"]
+    # And when that list cannot be read either, nothing says the key is gone: the run fails.
+    state.fails[KEYS] = [500]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    wrong = not_deleted(result, state)
+    assert "the gateway's list of keys could not be read" in wrong
+
+
+@pytest.mark.parametrize("status", [400, 403])
+def test_always_deletes_the_key_a_store_the_gateway_refuses_still_deletes_the_key(
+    stand_in, kit, oauth_stand_in, status
+):
+    state = stand_in.state
+    state.configure()
+    state.fails[STORE] = [status]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["problems"] == [
+        "server example_mail (pinned-id-of-example_mail): the gateway refused to store its"
+        " credential (POST /v1/mcp/server/pinned-id-of-example_mail/oauth-user-credential: HTTP"
+        " %d)" % status
+    ]
+    assert (result["seeded"], state.stored) == ([], {})
+    # A 400 came from behind the route's door: the key was admitted, and its refusal afterwards
+    # is the proof. A 403 may be the door itself, so the refusal afterwards proves nothing, and
+    # the list of keys is read.
+    asked = [SERVERS, MINT, STORE, DELETE, STORE]
+    assert state.calls == asked + ([KEYS] if status == 403 else [])
+    assert result["seeding_key_gone"] is True
+    assert no_key_is_left(state)
+    said = " ".join(result["report"])
+    assert ("proved gone" in said) is (status == 400)
+    assert ("never seen to be admitted to the credential route" in said) is (
+        status == 403
+    )
+    # The key was made and deleted: the gateway was written to.
+    assert result["changed"] is True
+
+
+def test_always_deletes_the_key_a_key_the_route_never_admitted_is_not_gone_because_it_is_refused(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    # The store is refused at the door, the delete fails, and the key, which is still there, is
+    # refused at the same door afterwards: a refusal that says nothing about the key.
+    state.fails[STORE] = [403, 403]
+    state.fails[DELETE] = [500]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    wrong = not_deleted(result, state)
+    assert (
+        "is not established gone: the gateway did not confirm the delete (HTTP 500) (presented"
+        " once more: HTTP 403), and the gateway's list of keys still shows it"
+    ) in wrong
+    assert not no_key_is_left(state)
+    assert state.calls == [SERVERS, MINT, STORE, DELETE, STORE, KEYS]
+    assert len(result["problems"]) == 2
+
+
+def test_always_deletes_the_key_a_confirmed_delete_of_a_key_the_route_never_admitted_is_checked_in_the_list(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    state.fails[STORE] = [403, 403]
+    state.keeps_deleted_keys = True
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    # The delete said OK and the key is refused: both true, and the key is still there.
+    wrong = not_deleted(result, state)
+    assert "the key was never seen to be admitted to the credential route" in wrong
+    assert "the gateway's list of keys still shows it" in wrong
+
+
+def test_always_deletes_the_key_a_store_that_holds_nothing_fails_and_still_deletes_the_key(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    state.holds_nothing = True
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert len(result["problems"]) == 1
+    assert "the answer does not say that a credential is held" in result["problems"][0]
+    assert "it may have been stored all the same" in result["problems"][0]
+    assert result["seeded"] == []
+    assert result["seeding_key_gone"] is True
+    assert no_key_is_left(state)
+
+
+def test_always_deletes_the_key_a_store_that_fails_leaves_the_next_server_alone_and_says_so(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    state.configure("example_files", "pinned-id-of-example_files", ["read_file"])
+    given = params(kit, stand_in.url, oauth_stand_in)
+    given["servers"].append(
+        dict(
+            given["servers"][0],
+            name="example_files",
+            server_id="pinned-id-of-example_files",
+            allowed_tools=["read_file"],
+        )
+    )
+    given["tool_scopes"]["example_files"] = {"read_file": [READ]}
+    state.fails[STORE] = [403]
+    result = mcp_oauth_seed.carried_out(mcp_oauth_seed.Run(given, False))
+    assert result["seeded"] == []
+    assert (
+        "server example_files (pinned-id-of-example_files): not attempted"
+        in result["report"]
+    )
+    assert state.stored == {}
+    assert result["seeding_key_gone"] is True
+    assert no_key_is_left(state)
+
+
+def test_always_deletes_the_key_an_error_nobody_expected_while_storing_still_deletes_the_key(
+    stand_in, kit, oauth_stand_in, monkeypatch
+):
+    state = stand_in.state
+    state.configure()
+
+    def broken(*_args):
+        raise RuntimeError("made-up error that quotes %s" % state.minted[0])
+
+    monkeypatch.setattr(mcp_oauth_seed.Gateway, "store_credential", broken)
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["failure"].startswith("The module failed: RuntimeError at broken")
+    assert state.calls == [SERVERS, MINT, DELETE, STORE, KEYS]
+    assert result["seeding_key_gone"] is True
+    assert no_key_is_left(state)
+    state.keeps_deleted_keys = True
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["failure"].startswith("The module failed: RuntimeError at broken")
+    # What went wrong first does not hide the key that is left.
+    assert "seeding key not deleted" in result["failure"]
+    assert result["seeding_key_gone"] is False
+
+
+def test_always_deletes_the_key_a_mint_the_gateway_refuses_made_no_key_and_seeds_nothing(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    state.fails[MINT] = [403]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["problems"] == [
+        "the gateway refused to make the seeding key (POST /key/generate: HTTP 403), so none was"
+        " made"
+    ]
+    assert state.calls == [SERVERS, MINT]
+    assert (result["changed"], result["seeding_key_gone"]) == (False, True)
+    assert state.stored == {}
+
+
+def test_always_deletes_the_key_a_mint_nobody_confirmed_is_deleted_by_its_name_and_looked_for(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    # The gateway makes the key and then fails to say so: its value is never read.
+    state.breaks[MINT] = ["an error"]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    name = result["seeding_key"]
+    assert state.asked_to_delete == [{"key_aliases": [name]}]
+    assert no_key_is_left(state)
+    assert result["problems"] == [
+        "the gateway did not confirm making the seeding key %s (POST /key/generate: HTTP 500);"
+        " no key of that name is listed now" % name
+    ]
+    assert result["seeding_key_gone"] is True
+    assert (result["seeded"], state.stored) == ([], {})
+    assert result["changed"] is True
+    assert STORE not in state.calls
+
+
+def test_always_deletes_the_key_a_mint_nobody_confirmed_whose_key_stays_is_said_by_its_name(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    state.breaks[MINT] = ["no answer"]
+    state.keeps_deleted_keys = True
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    wrong = not_deleted(result, state)
+    assert "may exist: the gateway did not confirm making it" in wrong
+    assert "a delete by its name answered HTTP 200" in wrong
+    assert "the gateway's list of keys still shows it" in wrong
+    assert state.stored == {}
+
+
+def test_always_deletes_the_key_a_mint_nobody_confirmed_and_a_list_nobody_can_read_fails_closed(
+    stand_in, kit, oauth_stand_in
+):
+    state = stand_in.state
+    state.configure()
+    state.breaks[MINT] = ["an error"]
+    state.fails[("GET", "/key/list")] = [500]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    wrong = not_deleted(result, state)
+    assert "the gateway's list of keys could not be read" in wrong
+
+
+def test_keeps_values_out_of_sight_an_oauth_server_that_quotes_what_it_was_sent_is_not_quoted(
+    stand_in, kit, oauth_stand_in
+):
+    stand_in.state.configure()
+    oauth_stand_in.state.refuses = "refresh"
+    oauth_stand_in.state.error_code = fake_oauth.REFRESH
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["failure"] != ""
+    oauth_stand_in.state.refuses = None
+    oauth_stand_in.state.fails[("GET", "/userinfo")] = [500]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["failure"] != ""
+
+
+def test_keeps_values_out_of_sight_the_seeding_key_goes_to_the_gateway_and_nowhere_else(
+    stand_in, kit, oauth_stand_in, elsewhere
+):
+    state = stand_in.state
+    state.configure()
+    state.redirects[STORE] = elsewhere.url + STORE[1]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    # The store was not followed elsewhere: it failed, and the key was deleted all the same.
+    assert elsewhere.state.calls == []
+    assert result["seeded"] == []
+    assert DELETE in state.calls
+    for headers in oauth_stand_in.state.headers:
+        assert kit.MASTER not in json.dumps(headers)
+
+
+def test_keeps_values_out_of_sight_the_module_marks_its_values_and_fails_with_its_own_words(
+    stand_in, kit, oauth_stand_in, capsys
+):
+    stand_in.state.configure()
+    spec = mcp_oauth_seed.argument_spec()
+    for name in ("master_key", "credentials"):
+        assert spec[name]["no_log"] is True, name
+        assert spec[name]["required"] is True, name
+        assert "default" not in spec[name], name
+    stand_in.state.keeps_deleted_keys = True
+    with patch_module_args(params(kit, stand_in.url, oauth_stand_in)):
+        with pytest.raises(SystemExit) as stopped:
+            mcp_oauth_seed.main()
+    printed = capsys.readouterr().out
+    answer = json.loads(printed)
+    assert stopped.value.code == 1
+    assert answer["failed"] is True
+    assert answer["msg"] == answer["failure"]
+    assert "seeding key not deleted" in answer["msg"]
+    for value in secret_values(stand_in, kit, oauth_stand_in):
+        assert value not in printed
+    with patch_module_args(
+        dict(params(kit, stand_in.url, oauth_stand_in), _ansible_check_mode=True)
+    ):
+        with pytest.raises(SystemExit) as stopped:
+            mcp_oauth_seed.main()
+    printed = capsys.readouterr().out
+    assert stopped.value.code == 0
+    assert json.loads(printed)["would_seed"] == ["example_mail"]
+    for value in secret_values(stand_in, kit, oauth_stand_in):
+        assert value not in printed

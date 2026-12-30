@@ -293,6 +293,8 @@ def test_keeps_values_out_of_sight_nothing_the_play_prints_holds_a_value_at_any_
     "said",
     [
         "It takes no master key",
+        "`https://`, or `http://` on a loopback host",
+        "refused before a key is sent",
         "Every key you give is judged against every server you declare",
         "lists at least one tool, and no tool outside",
         "refused the server for lack of access",

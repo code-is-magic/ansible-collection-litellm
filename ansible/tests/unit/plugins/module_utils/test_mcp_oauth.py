@@ -91,6 +91,8 @@ def says(text, status=200):
 
 def test_declaration_a_seed_that_is_whole_has_no_problem():
     assert seed_problems() == []
+    for lifetime in ("30s", "60m", "1h", "3600s"):
+        assert seed_problems(lifetime=lifetime) == []
 
 
 @pytest.mark.parametrize(
@@ -169,6 +171,16 @@ def test_declaration_a_seed_asks_the_shared_check_about_each_address_of_a_used_c
         (
             {"lifetime": "forever"},
             "the seeding key's lifetime is not a number and one of s, m, h, d (15m, say)",
+        ),
+        (
+            {"lifetime": "61m"},
+            "the seeding key's lifetime is longer than one hour: the key is deleted by the run"
+            " that makes it, and may not outlast a failed delete by more",
+        ),
+        (
+            {"lifetime": "1d"},
+            "the seeding key's lifetime is longer than one hour: the key is deleted by the run"
+            " that makes it, and may not outlast a failed delete by more",
         ),
         (
             {"lifetime": "0m"},

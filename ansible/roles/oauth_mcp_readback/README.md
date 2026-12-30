@@ -53,7 +53,7 @@ should reach nothing is proved to reach nothing only when it is in `oauth_mcp_re
 
 | Variable | Required | What it is |
 | --- | --- | --- |
-| `oauth_mcp_readback_api_url` | yes | The gateway's address, for example `http://127.0.0.1:4000`. Use a loopback address on the gateway's own host, or `https://`. Otherwise the report begins with a `CAUTION` line: the keys cross the network in clear. |
+| `oauth_mcp_readback_api_url` | yes | The gateway's address, for example `http://127.0.0.1:4000`. It must be `https://`, or `http://` on a loopback host (`127.0.0.1`, `::1`, `localhost`): run the role on the gateway's own host against loopback, or over https. Any other address is refused before a key is sent, and there is no way to turn that off. |
 | `oauth_mcp_readback_keys` | yes | The value of every key to judge, by a name of your choosing. The name is what a report calls the key. Marked `no_log`. |
 | `oauth_mcp_readback_servers` | yes | The servers. See below. |
 | `oauth_mcp_readback_access_denied_texts` | no | What the gateway says to a key that asks for a server it is not granted. The default is what LiteLLM v1.112.2 says. |

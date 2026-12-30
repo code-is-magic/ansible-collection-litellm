@@ -17,8 +17,9 @@ argument_specs:
         required: true
         description:
           - The address of the gateway, for example C(http://127.0.0.1:4000).
-          - Run the role on the gateway's own host with a loopback address, or use C(https://),
-            so that no key crosses the network in clear.
+          - It must be C(https://), or C(http://) on a loopback host. Run the role on the
+            gateway's own host against loopback, or over https. A key is never sent over the
+            network in clear.
       oauth_mcp_readback_keys:
         type: dict
         required: true

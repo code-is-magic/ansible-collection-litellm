@@ -23,7 +23,11 @@ from ansible_collections.richard_lynch.litellm.plugins.module_utils import (
 # collection puts it in an address and in a report, so it takes these characters only.
 SERVER_ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 # A lifetime as LiteLLM reads one: a number and s, m, h or d.
-LIFETIME = re.compile(r"[1-9][0-9]{0,5}[smhd]\Z")
+LIFETIME = re.compile(r"([1-9][0-9]{0,5})([smhd])\Z")
+SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+# The longest a seeding key may be made to last. The run that makes it deletes it; this bounds
+# what is left when that fails.
+LONGEST = 3600
 # What a credential must hold, each as text that is not empty.
 CREDENTIAL_FIELDS = (
     "client_id",
@@ -114,9 +118,15 @@ def seed_problems(servers, credentials, tool_scopes, user_id, lifetime, url_prob
     problems = _servers_problems(servers)
     if not _text(user_id):
         problems.append("the user to seed for (user_id) is empty")
-    if not _text(lifetime) or not LIFETIME.match(lifetime):
+    lasts = LIFETIME.match(lifetime) if _text(lifetime) else None
+    if not lasts:
         problems.append(
             "the seeding key's lifetime is not a number and one of s, m, h, d (15m, say)"
+        )
+    elif int(lasts.group(1)) * SECONDS[lasts.group(2)] > LONGEST:
+        problems.append(
+            "the seeding key's lifetime is longer than one hour: the key is deleted by the run"
+            " that makes it, and may not outlast a failed delete by more"
         )
     if not isinstance(tool_scopes, dict) or not all(
         isinstance(tools, dict) and all(_scopes(each) for each in tools.values())
@@ -251,7 +261,9 @@ def alias(moment, nonce):
 
 def mint_body(user_id, lifetime, server_ids, name):
     """The seeding key as the gateway is asked to make it: of ``user_id``, for ``lifetime``, with
-    no model, let reach the credential routes only and the seeded servers only."""
+    no model, let reach the gateway's server-management routes only (``CREDENTIAL_ROUTES`` and
+    what is under it: wider than the credential routes, see there) and, of the MCP servers, the
+    seeded ones only."""
     return {
         "user_id": user_id,
         "key_alias": name,

@@ -26,9 +26,15 @@ description:
     declared name. One it does not show fails the run.
   - The gateway stores a credential for the user of the key that asks, and takes no user. So the
     module makes a seeding key for O(user_id) with the master key. The key lasts O(key_lifetime),
-    has no model, and is let reach the credential routes and the seeded servers only. The module
-    stores each credential with it, then always deletes it and presents it once more to prove
-    that it is refused. A key that is not proved gone fails the run, also when the seed worked.
+    has no model, and is let reach the gateway's server-management routes only (C(/v1/mcp/server)
+    and what is under it, which holds the credential routes and is wider than them) and, of the
+    MCP servers, the seeded ones only. The module stores each credential with it and then always
+    deletes it.
+  - The key counts as gone only when the gateway confirmed the delete and the key, which was seen
+    to be admitted to the credential route before, is refused there afterwards. When the delete
+    was not confirmed, or the key was never seen admitted, the gateway's list of keys is read
+    with the master key and must show no key of that name. A key that is not established gone
+    either way fails the run, also when the seed worked.
   - A seed is a real write. An apply stores each credential again every time and reports
     C(changed), whatever was stored before. The gateway does not show whose token it holds, so
     after an apply the stored one is the checked one by construction.
@@ -52,6 +58,8 @@ options:
   api_url:
     description:
       - The address of the gateway's admin API, for example C(http://127.0.0.1:4000).
+      - It must be C(https://), or C(http://) on a loopback host. The master key and a person's
+        refresh token go to it, and the module refuses to send them over the network in clear.
       - No redirect is followed and no proxy is used. The keys go to this address only.
     type: str
     required: true
@@ -65,6 +73,9 @@ options:
     description:
       - The gateway user the tokens are stored for. It is the user who owns the keys that are to
         reach the servers. A key of another user does not find the token.
+      - It must not be an admin of the gateway. The seeding key is a key of this user, and the
+        gateway lets an admin's key reach more than a key's own limits say. The module does not
+        check this.
     type: str
     required: true
   servers:
@@ -126,7 +137,7 @@ options:
   key_lifetime:
     description:
       - How long the seeding key lasts if it is not deleted, as LiteLLM reads a lifetime (a number
-        and one of C(s), C(m), C(h), C(d)). It is deleted by the same run.
+        and one of C(s), C(m), C(h), C(d)). One hour at most. It is deleted by the same run.
     type: str
     default: 15m
   timeout:
@@ -303,6 +314,9 @@ class Run:
         # Every value that was made or found on the way (a token, the account a token is of, the
         # seeding key): none of them is ever said.
         self.learned = []
+        # Whether the seeding key was seen to be admitted to the credential route: a store with
+        # it was answered otherwise than 401 or 403.
+        self.admitted = False
         self.result = {
             "changed": False,
             "report": [],
@@ -341,9 +355,9 @@ class Run:
         result["seeding_key"] = self.hide(result["seeding_key"])
         return result
 
-    def stop(self, problems, summary):
+    def stop(self, problems, summary, mark="REFUSED"):
         self.result["problems"] += problems
-        self.result["report"] += ["REFUSED: %s" % problem for problem in problems]
+        self.result["report"] += ["%s: %s" % (mark, problem) for problem in problems]
         raise Stop("%s: %s" % (summary, "; ".join(problems)))
 
     def check_declaration(self):
@@ -356,10 +370,10 @@ class Run:
             self.lifetime,
             oauth.url_problem,
         )
-        if not mcp_plan.ADDRESS.match(self.api_url):
-            problems.append(
-                "the gateway's address is not an http or https address without a login"
-            )
+        # The master key and a person's refresh token go there: never in clear over a network.
+        problem = oauth.url_problem("the gateway's address", self.api_url)
+        if problem:
+            problems.append(problem)
         if problems:
             self.stop(
                 problems,
@@ -459,6 +473,14 @@ class Run:
     def called(self, server):
         return "server %s (%s)" % (server["name"], server["server_id"])
 
+    def listed(self, name):
+        """Whether the gateway's list of keys, read with the master key, shows a key called
+        ``name``: True, False, or None when the list could not be read."""
+        try:
+            return any(row.get("key_alias") == name for row in self.gateway.keys())
+        except GatewayError:
+            return None
+
     def unknown_mint(self, name, error):
         """The gateway did not say whether it made the seeding key. Its value was never read, so
         it cannot be deleted by value or presented. What can be known: its name. So a delete by
@@ -469,10 +491,7 @@ class Run:
             deleted = "HTTP %s" % self.gateway.delete_key(alias=name)
         except GatewayError:
             deleted = "no answer"
-        try:
-            listed = any(row.get("key_alias") == name for row in self.gateway.keys())
-        except GatewayError:
-            listed = None
+        listed = self.listed(name)
         said = (
             "the gateway did not confirm making it (%s), so its value was never read and it could"
             " not be presented to prove it refused; a delete by its name answered %s"
@@ -496,39 +515,78 @@ class Run:
             "still shows it" if listed else "could not be read",
         )
         self.stop(
-            [mcp_oauth.not_deleted(name, self.lifetime, how)], "Nothing was seeded"
+            [mcp_oauth.not_deleted(name, self.lifetime, how)],
+            "Nothing was seeded",
+            "WRONG",
         )
 
     def delete(self, name, value):
-        """Step 8: delete the seeding key and prove it refused. None when it is proved gone, or
-        the failure. It raises nothing: it runs whatever became of the seed."""
+        """Step 8: delete the seeding key and establish that it is gone. None when it is, or the
+        failure. It raises nothing: it runs whatever became of the seed.
+
+        A refusal on the credential route proves the key gone only when the gateway confirmed the
+        delete and the key was seen to be admitted to that route before (``self.admitted``): a
+        key the route never admitted is refused there whether it exists or not. In every other
+        case the gateway's list of keys is read with the master key and must show no key of that
+        name, and a key that still gets past the route's door is never taken for gone."""
         try:
             try:
-                deleted = "HTTP %s" % self.gateway.delete_key(value=value)
+                status = self.gateway.delete_key(value=value)
+                deleted = "HTTP %s" % status
             except GatewayError:
-                deleted = "no answer"
+                status, deleted = None, "no answer"
             # With an empty body: a key that still works reaches validation and stores nothing.
             proof = self.gateway.credential_route(self.servers[0]["server_id"], value)
+            after = "HTTP %s" % proof if proof is not None else "nothing"
+            refused_now = proof in mcp_oauth.DENIED
+            if status == mcp_oauth.OK and self.admitted and refused_now:
+                self.result["seeding_key_gone"] = True
+                self.result["report"].append(
+                    "seeding key %s: deleted (the delete answered %s) and proved gone: it was"
+                    " admitted to the credential route before, and presented once more it is"
+                    " refused (%s)" % (name, deleted, after)
+                )
+                return None
+            if proof is not None and not refused_now:
+                return mcp_oauth.not_deleted(
+                    name,
+                    self.lifetime,
+                    "still gets past the door of the credential route: the delete answered %s, and"
+                    " presented once more with an empty body it was answered %s, not 401 or 403"
+                    % (deleted, after),
+                )
+            why = (
+                "the gateway did not confirm the delete (%s)" % deleted
+                if status != mcp_oauth.OK
+                else (
+                    "the key was never seen to be admitted to the credential route, so its"
+                    " refusal there proves nothing"
+                    if refused_now
+                    else "the key could not be presented once more (no answer)"
+                )
+            )
+            listed = self.listed(name)
         except Exception as error:  # pylint: disable=broad-exception-caught
-            # Its kind, never its text. The key is not proved gone, and that is what is said.
+            # Its kind, never its text. The key is not established gone, and that is what is said.
             return mcp_oauth.not_deleted(
                 name,
                 self.lifetime,
                 "could not be seen to be gone (%s)" % type(error).__name__,
             )
-        if proof in mcp_oauth.DENIED:
+        if listed is False:
             self.result["seeding_key_gone"] = True
             self.result["report"].append(
-                "seeding key %s: deleted (the delete answered %s) and proved gone: presented once"
-                " more, it is refused (HTTP %s)" % (name, deleted, proof)
+                "seeding key %s: gone. %s (presented once more: %s), so the gateway's list of"
+                " keys was read with the master key, and it shows no key of that name"
+                % (name, why[0].upper() + why[1:], after)
             )
             return None
         return mcp_oauth.not_deleted(
             name,
             self.lifetime,
-            "is not proved gone: the delete answered %s, and presented once more with an empty"
-            " body it was answered %s, not 401 or 403"
-            % (deleted, "HTTP %s" % proof if proof is not None else "nothing"),
+            "is not established gone: %s (presented once more: %s), and the gateway's list of"
+            " keys %s"
+            % (why, after, "still shows it" if listed else "could not be read"),
         )
 
     def store(self, value, grants):
@@ -545,6 +603,8 @@ class Run:
                     ),
                 )
             except GatewayError as error:
+                if error.status is not None and error.status not in mcp_oauth.DENIED:
+                    self.admitted = True
                 if refused(error):
                     wrong = "%s: the gateway refused to store its credential (%s)" % (
                         self.called(server),
@@ -561,6 +621,7 @@ class Run:
                     for each in self.servers[place + 1 :]
                 ]
                 return wrong
+            self.admitted = True
             self.result["seeded"].append(server["name"])
             self.result["report"].append(
                 "%s: seeded for the user %s, with the token of the credential %s"
@@ -598,8 +659,9 @@ class Run:
         self.result["changed"] = True
         self.result["seeding_key_gone"] = False
         self.result["report"].append(
-            "seeding key %s: made for the user %s, to last %s, for the credential routes of the"
-            " declared servers only" % (name, self.user_id, self.lifetime)
+            "seeding key %s: made for the user %s, to last %s, let reach the gateway's"
+            " server-management routes (%s and under) and, of the servers, the declared ones only"
+            % (name, self.user_id, self.lifetime, mcp_oauth.CREDENTIAL_ROUTES)
         )
         problems = []
         try:

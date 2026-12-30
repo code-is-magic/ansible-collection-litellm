@@ -325,6 +325,23 @@ def test_fails_closed_a_declaration_that_cannot_be_read_back_asks_nothing(
     assert state.calls == []
 
 
+@pytest.mark.parametrize(
+    "address", ["http://gateway.example.com:4000", "http://192.0.2.10:4000", "ftp://x"]
+)
+def test_fails_closed_a_gateway_address_in_clear_is_refused_before_a_key_is_sent(
+    stand_in, kit, address
+):
+    stand_in.state.personal()
+    result = carried_out(stand_in, kit, api_url=address)
+    assert result["problems"] == [
+        "the gateway's address: the address must be https://, or http:// only on a loopback host"
+        " (127.0.0.1, ::1, localhost), without a login in it, so a credential never crosses the"
+        " network in clear"
+    ]
+    assert result["report"][-1] == "nothing was asked of the gateway"
+    assert stand_in.state.calls == []
+
+
 def test_fails_closed_a_declaration_without_a_key_or_with_one_that_is_no_key_asks_nothing(
     stand_in, kit
 ):

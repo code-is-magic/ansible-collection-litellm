@@ -57,8 +57,6 @@ TOOLSETS = "/v1/mcp/toolset"
 MINT = "/key/generate"
 DELETE = "/key/delete"
 CREDENTIAL = "/v1/mcp/server/%s/oauth-user-credential"
-# What a key that may only store a credential is let reach: every credential route begins so.
-CREDENTIAL_ROUTES = "/v1/mcp/server"
 # The most records the gateway gives in one page of its keys or its teams.
 PAGE = 100
 # More pages than this is not a list this collection reads to its end: it stops and says so.

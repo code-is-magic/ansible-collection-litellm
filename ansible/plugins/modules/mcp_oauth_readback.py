@@ -44,6 +44,8 @@ options:
   api_url:
     description:
       - The address of the gateway, for example C(http://127.0.0.1:4000).
+      - It must be C(https://), or C(http://) on a loopback host. The keys go to it, and the
+        module refuses to send them over the network in clear.
       - No redirect is followed and no proxy is used. The keys go to this address only.
     type: str
     required: true
@@ -173,6 +175,7 @@ from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.richard_lynch.litellm.plugins.module_utils import (
     mcp_oauth,
     mcp_plan,
+    oauth,
 )
 from ansible_collections.richard_lynch.litellm.plugins.module_utils.gateway import (
     Gateway,
@@ -210,20 +213,14 @@ def argument_spec():
 
 
 def cautions(api_url, validate_certs):
-    """What a report says first when the keys went somewhere they can be read."""
-    lines = []
-    address = api_url.lower()
-    if address.startswith("http://") and not mcp_plan.LOOPBACK.match(api_url):
-        lines.append(
-            "CAUTION: the gateway's address is http:// and not this host's own: every key that is"
-            " asked with crosses the network unencrypted"
-        )
-    if address.startswith("https://") and not validate_certs:
-        lines.append(
+    """What a report says first when the keys went somewhere they can be read. An address in
+    clear is refused before anything is asked, so this is about the certificate alone."""
+    if api_url.lower().startswith("https://") and not validate_certs:
+        return [
             "CAUTION: the gateway's certificate is not checked (validate_certs is false): every"
             " key that is asked with goes to whoever answers at that address"
-        )
-    return lines
+        ]
+    return []
 
 
 class Run:
@@ -277,10 +274,10 @@ class Run:
 
     def check_declaration(self):
         problems = mcp_oauth.readback_problems(self.servers, sorted(self.values))
-        if not mcp_plan.ADDRESS.match(self.api_url):
-            problems.append(
-                "the gateway's address is not an http or https address without a login"
-            )
+        # The keys go there: never in clear over a network.
+        problem = oauth.url_problem("the gateway's address", self.api_url)
+        if problem:
+            problems.append(problem)
         for key in sorted(self.values):
             if mcp_plan.KEY_NAME.match(key) and not self.values[key].startswith("sk-"):
                 problems.append(
