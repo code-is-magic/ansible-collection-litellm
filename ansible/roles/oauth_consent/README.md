@@ -32,7 +32,9 @@ loopback redirect URI that you registered with the OAuth client.
    told not to. The file is created with mode `0600` in a directory of mode `0700`, and is removed
    when the step ends, also when it fails. The address is never printed through Ansible.
 4. It accepts exactly one `GET` on the redirect URI's path whose `state` is this run's. Anything
-   else is refused and waited past: another path, another or no `state`, another method.
+   else is refused and waited past: another path, another or no `state`, another method. Each
+   connection is handled by itself and is cut after ten seconds, so one that stalls holds up
+   neither the real redirect nor the wait, which ends at its timeout whatever a connection does.
 5. It exchanges the code at the token endpoint, with the client's secret and the PKCE verifier,
    and reads the account from the userinfo endpoint.
 6. It refuses, or sets the two facts below.

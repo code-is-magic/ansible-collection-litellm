@@ -24,6 +24,7 @@ import http.client
 import json
 import os
 import socket
+import threading
 import time
 import urllib.parse
 
@@ -652,6 +653,138 @@ def test_one_redirect_an_error_of_another_shape_is_not_repeated(
     assert result["failure"].startswith(
         "Consent was not given: the provider's redirect carried no"
     )
+
+
+def stalls(address, drips=False):
+    """A client of someone else's at the run's listener that never finishes its request: it
+    connects and sends nothing, or a byte now and then. The open connection."""
+    redirect = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(address).query))
+    parts = urllib.parse.urlsplit(redirect["redirect_uri"])
+    connection = socket.create_connection((parts.hostname, parts.port), timeout=10)
+    if drips:
+
+        def drip():
+            try:
+                for byte in b"GET /callback?state=" + b"x" * 400:
+                    connection.sendall(bytes([byte]))
+                    time.sleep(0.2)
+            except OSError:
+                return  # the listener cut the connection, or the test closed it: the drip ends
+
+        threading.Thread(target=drip, daemon=True).start()
+    return connection
+
+
+@pytest.mark.parametrize("drips", [False, True])
+def test_one_redirect_a_connection_that_stalls_does_not_keep_the_real_redirect_out(
+    oauth_stand_in, tmp_path, drips
+):
+    held = []
+
+    def does(address):
+        held.extend(stalls(address, drips) for _each in range(3))
+        time.sleep(0.5)
+        return fake_oauth.browse(address)
+
+    began = time.monotonic()
+    result, person, _params = consented(oauth_stand_in, tmp_path, person=does)
+    took = time.monotonic() - began
+    for connection in held:
+        connection.close()
+    assert result["failure"] == ""
+    assert person.outcome[0] == 200
+    assert result["refresh_token"] in oauth_stand_in.state.refresh_tokens
+    assert took < 8, took
+
+
+@pytest.mark.parametrize("drips", [False, True])
+def test_one_redirect_a_connection_that_stalls_does_not_keep_the_wait_past_its_timeout(
+    oauth_stand_in, tmp_path, drips
+):
+    held = []
+
+    def does(address):
+        held.extend(stalls(address, drips) for _each in range(3))
+        return None
+
+    began = time.monotonic()
+    result, _person, params = consented(oauth_stand_in, tmp_path, person=does, timeout=2)
+    took = time.monotonic() - began
+    for connection in held:
+        connection.close()
+    assert result["failure"].startswith("No redirect with this run's state came within 2 seconds")
+    # The wait ended at its timeout, the file went with it and nothing listens any more.
+    assert took < 6, took
+    assert not os.path.exists(params["url_file"])
+    assert not listening(port_of(params))
+
+
+def test_one_redirect_a_connection_is_cut_after_a_while_however_slowly_its_bytes_come(monkeypatch):
+    monkeypatch.setattr(oauth_consent, "WHOLE", 0.5)
+    listener = oauth_consent.Listener(0, "/callback", "made-up-state")
+    port = listener.server.server_address[1]
+    address = "http://x/?" + urllib.parse.urlencode(
+        {"redirect_uri": "http://127.0.0.1:%d/callback" % port}
+    )
+    try:
+        waits = threading.Thread(target=listener.wait, args=(3,), daemon=True)
+        waits.start()
+        connection = stalls(address, drips=True)
+        connection.settimeout(5)
+        # The listener ends the connection: the client reads its end, not a timeout of its own.
+        assert connection.recv(1) == b""
+        connection.close()
+        waits.join(10)
+        assert listener.cuts == 1
+    finally:
+        listener.close()
+
+
+def test_one_redirect_more_connections_than_are_handled_at_once_are_closed_unanswered(
+    oauth_stand_in, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(oauth_consent, "CONNECTIONS", 2)
+    held = []
+
+    def does(address):
+        held.extend(stalls(address) for _each in range(2))
+        time.sleep(0.3)
+        extra = stalls(address)
+        extra.settimeout(5)
+        closed = extra.recv(1) == b""
+        extra.close()
+        # A place that is given back is there for the real redirect.
+        held.pop().close()
+        time.sleep(0.3)
+        return closed, fake_oauth.browse(address)
+
+    result, person, _params = consented(oauth_stand_in, tmp_path, person=does)
+    for connection in held:
+        connection.close()
+    assert person.outcome[0] is True
+    assert person.outcome[1][0] == 200
+    assert result["failure"] == ""
+
+
+def test_one_redirect_a_second_redirect_with_this_runs_state_is_refused(oauth_stand_in, tmp_path):
+    again = []
+
+    def does(address):
+        redirect = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(address).query))
+        outcome = fake_oauth.browse(address)
+        try:
+            again.append(
+                knock(redirect["redirect_uri"] + "?code=made-up&state=" + redirect["state"])
+            )
+        except OSError:
+            again.append("closed")  # the listener had stopped already: no second result either
+        return outcome
+
+    result, _person, _params = consented(oauth_stand_in, tmp_path, person=does)
+    assert result["failure"] == ""
+    assert again[0] in (400, "closed")
+    assert len(oauth_stand_in.state.forms) == 1
+    assert oauth_stand_in.state.forms[0]["code"] != "made-up"
 
 
 def test_one_redirect_a_port_that_is_taken_stops_the_run_before_anything_is_written(

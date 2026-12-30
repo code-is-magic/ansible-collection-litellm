@@ -224,10 +224,10 @@ import http.server
 import os
 import secrets
 import signal
+import socket
 import stat
 import sys
 import threading
-import time
 import traceback
 import urllib.parse
 
@@ -236,9 +236,13 @@ from ansible_collections.richard_lynch.litellm.plugins.module_utils import oauth
 
 HIDDEN = "[hidden]"
 LISTENS_ON = "127.0.0.1"
+# A connection to the listener is cut after this many seconds, whatever it sends.
+WHOLE = 10
+# The connections to the listener that are handled at one time. One more is closed unanswered.
+CONNECTIONS = 16
 # How long the opener of the browser is waited for before the run goes on without its answer.
 OPENS = 3
-# A request that does not finish by itself is given up after this many seconds, and waited past.
+# A connection that sends nothing for this many seconds is closed. It holds nobody else up.
 SLOW = 5
 LOOKED = (
     "Only looked (check mode): nothing was listened on, opened or sent. Nothing was proved: no"
@@ -306,26 +310,68 @@ def open_in_browser(module, url):
     return not outcome or outcome[0] == 0
 
 
-class _Quiet(http.server.HTTPServer):
-    """A server that says nothing of a request that broke off: its traceback is not for stderr."""
+class _Quiet(http.server.ThreadingHTTPServer):
+    """The listener's server. Each connection is handled in a thread of its own, so that one
+    that stalls holds up neither the wait nor the real redirect. The threads are not waited for
+    when the server closes, and no more than ``CONNECTIONS`` are handled at a time: one more is
+    closed unanswered. A request that broke off says nothing: its traceback is not for stderr."""
+
+    daemon_threads = True
+    block_on_close = False
+
+    def __init__(self, address, handler):
+        super().__init__(address, handler)
+        self.slots = threading.BoundedSemaphore(CONNECTIONS)
 
     def handle_error(self, request, client_address):
-        self.broken = getattr(self, "broken", 0) + 1
+        """Nothing: a connection that broke off is not this run's redirect."""
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()  # no thread was started, so none gives the slot back
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
 
 class Listener:
     """The one listener for the redirect: 127.0.0.1 at ``port``, for one ``GET`` on ``path``
-    whose ``state`` is this run's."""
+    whose ``state`` is this run's. The first such request is the result, and there is no second."""
 
     def __init__(self, port, path, state):
         self.path = path
         self.state = state.encode("utf-8")
         self.result = None
         self.refused = 0
+        self.cuts = 0  # the connections that were cut for taking too long
+        self.lock = threading.Lock()
+        self.came = threading.Event()
+        self.serving = None
         listener = self
 
         class Callback(http.server.BaseHTTPRequestHandler):
+            # A read that waits longer than this ends the connection.
             timeout = SLOW
+
+            def setup(self):
+                super().setup()
+                # However slowly its bytes come, a connection is cut after WHOLE seconds.
+                self.limit = threading.Timer(WHOLE, listener.cut, [self.connection])
+                self.limit.daemon = True
+                self.limit.start()
+
+            def finish(self):
+                self.limit.cancel()
+                super().finish()
 
             def log_message(self, format, *args):  # pylint: disable=redefined-builtin
                 """Nothing: the address of a request holds the code."""
@@ -335,9 +381,20 @@ class Listener:
 
         self.server = _Quiet((LISTENS_ON, port), Callback)
 
+    def cut(self, connection):
+        """End a connection that took too long, so that its thread and its place are free."""
+        with self.lock:
+            self.cuts += 1
+        try:
+            connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            with self.lock:
+                self.cuts -= 1  # it had ended by itself meanwhile: nothing was cut
+
     @staticmethod
     def say(request, status, text):
         body = text.encode("utf-8")
+        request.close_connection = True
         request.send_response(status)
         request.send_header("Content-Type", "text/plain; charset=utf-8")
         request.send_header("Content-Length", str(len(body)))
@@ -355,36 +412,50 @@ class Listener:
         except ValueError:
             query = {}  # not a query at all: it has no state, and is refused as such below
         states = query.get("state") or []
-        ours = (
-            self.result is None
-            and parts.path == self.path
-            and len(states) == 1
-            and hmac.compare_digest(states[0].encode("utf-8"), self.state)
-        )
-        if not ours:
-            self.refused += 1
-            return self.say(request, 404 if parts.path != self.path else 400, IGNORED)
         errors, codes = query.get("error") or [], query.get("code") or []
-        if errors:
-            self.result = {"error": oauth.error_code(errors[0])}
-        elif len(codes) == 1 and codes[0]:
-            self.result = {"code": codes[0]}
-        else:
-            self.result = {"malformed": True}
-        return self.say(request, 200, RECEIVED)
+        with self.lock:
+            ours = (
+                self.result is None
+                and parts.path == self.path
+                and len(states) == 1
+                and hmac.compare_digest(states[0].encode("utf-8"), self.state)
+            )
+            if not ours:
+                self.refused += 1
+            elif errors:
+                self.result = {"error": oauth.error_code(errors[0])}
+            elif len(codes) == 1 and codes[0]:
+                self.result = {"code": codes[0]}
+            else:
+                self.result = {"malformed": True}
+        if not ours:
+            return self.say(request, 404 if parts.path != self.path else 400, IGNORED)
+        try:
+            # Answered before the wait is told, so that the person's tab has its answer before
+            # the run can end.
+            return self.say(request, 200, RECEIVED)
+        finally:
+            self.came.set()
 
     def wait(self, seconds):
-        """The redirect, or None when ``seconds`` pass without it."""
-        until = time.monotonic() + seconds
-        while self.result is None:
-            left = until - time.monotonic()
-            if left <= 0:
-                return None
-            self.server.timeout = min(left, 1.0)
-            self.server.handle_request()
-        return self.result
+        """The redirect, or None when ``seconds`` pass without it, whatever any connection does:
+        the wait is on this thread and every connection is on one of its own."""
+        self.serving = threading.Thread(
+            target=self.server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True
+        )
+        self.serving.start()
+        self.came.wait(seconds)
+        with self.lock:
+            # What is there now is the result. A request that comes later is refused.
+            got, self.result = self.result, self.result or {"late": True}
+        return got
 
     def close(self):
+        """Stop listening. Connections that are still open are left to end by themselves."""
+        if self.serving is not None:
+            self.server.shutdown()
+            self.serving.join(SLOW)
+            self.serving = None
         self.server.server_close()
 
 
