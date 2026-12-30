@@ -28,7 +28,10 @@
     that:
       - oauth_mcp_seed_seeded.failure is defined
       - oauth_mcp_seed_seeded.failure | length == 0
-      - oauth_mcp_seed_seeded.seeding_key_gone | default(false) | bool
+      # A run that asked for no seeding key names none, and has none to be gone.
+      - >-
+        (oauth_mcp_seed_seeded.seeding_key | default('not said') | length == 0)
+        or (oauth_mcp_seed_seeded.seeding_key_gone | default(false) | bool)
     fail_msg: >-
       {{ oauth_mcp_seed_seeded.failure
          | default(oauth_mcp_seed_seeded.msg | default('The module gave no result.'), true) }}

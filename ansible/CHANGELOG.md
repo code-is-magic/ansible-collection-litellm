@@ -59,7 +59,9 @@ tried, such as that the gateway's list of servers shows a server that exists onl
     name, and an address that is not `https://` or `http://` on a loopback host.
   - It stores through a seeding key of that user, made to last 15 minutes by default and an hour
     at most, and always deletes it, also when the seed failed, when an answer could not be read
-    and when the run is told to end (`SIGTERM`, `SIGHUP`). A key that is not established gone
+    and when the run is told to end (`SIGTERM`, `SIGHUP`): from the request that makes the key on,
+    such a signal is only recorded, and the run fails after the key was deleted and looked for. A
+    key that is not established gone
     fails the play with `seeding key not deleted` and the key's name. The gateway's list of keys
     counts as showing it gone only when it has no key of that name and none with the key's id.
   - `--check` sends the gateway nothing that writes: it redeems each token (a `POST` to the OAuth

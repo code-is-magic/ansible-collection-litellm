@@ -112,6 +112,8 @@ class State:
         )
         self.fails = {}  # (method, path) -> statuses to answer with, before doing anything
         self.redirects = {}  # (method, path) -> the address it sends the asker on to
+        self.on_request = {}  # (method, path) -> called once when such a request has come, before
+        # anything is done with it; if it gives "no answer", the connection is closed without one
         self.calls = []  # (method, path without its query), in order
         self.asked = []  # the query of each GET /authorize, as a mapping
         self.forms = []  # the form of each POST /token, as a mapping
@@ -189,6 +191,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         state.headers.append(
             {name.lower(): value for name, value in self.headers.items()}
         )
+        happens = state.on_request.pop((self.command, path), None)
+        if happens and happens() == "no answer":
+            self.close_connection = True
+            return None
         queued = state.fails.get((self.command, path))
         if queued:
             return self.refuse(queued.pop(0), "server_error", sent or query)

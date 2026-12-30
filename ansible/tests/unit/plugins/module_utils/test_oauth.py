@@ -564,11 +564,25 @@ def test_exchange_an_answer_that_is_not_a_token_answer_is_an_error_without_its_t
     assert "made-up-token" not in str(stopped.value)
 
 
-@pytest.mark.parametrize("lasts", [None, "soon", True, -1])
+@pytest.mark.parametrize(
+    "lasts",
+    [
+        "null",
+        '"soon"',
+        "true",
+        "-1",
+        # F11 of review round 2: none of these is finite, and int() of one is an error.
+        "1e999",
+        "-1e999",
+        "Infinity",
+        "-Infinity",
+        "NaN",
+    ],
+)
 def test_redeem_a_time_that_is_not_one_is_nothing_known_and_not_an_error(
     monkeypatch, lasts
 ):
-    text = json.dumps({"access_token": "made-up-token", "expires_in": lasts})
+    text = '{"access_token": "made-up-token", "expires_in": %s}' % lasts
     monkeypatch.setattr(oauth, "_ask", lambda *args, **kwargs: (200, text))
     assert (
         oauth.redeem("https://auth.example.com/token", "c", "s", "r")["expires_in"] == 0

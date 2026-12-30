@@ -22,6 +22,8 @@ from __future__ import annotations
 import json
 import re
 import signal
+import threading
+import time
 
 import pytest
 from ansible.module_utils.testing import patch_module_args
@@ -228,7 +230,8 @@ def test_looks_before_it_changes_check_mode_sends_the_gateway_one_read_and_says_
         ["example_mail"],
         [],
     )
-    assert (result["seeding_key"], result["seeding_key_gone"]) == ("", True)
+    # No key was asked for, so none is named, and none was established gone.
+    assert (result["seeding_key"], result["seeding_key_gone"]) == ("", False)
     # The token is redeemed and its account read in check mode too: neither is the gateway's.
     assert oauth_stand_in.state.calls == [("POST", "/token"), ("GET", "/userinfo")]
     assert result["report"][-3:] == [
@@ -250,7 +253,7 @@ def refused(stand_in, kit, oauth, said, asked_of_the_gateway=(), **changed):
         assert stand_in.state.calls == list(asked_of_the_gateway)
         assert (stand_in.state.stored, stand_in.state.minted) == ({}, [])
         assert (result["changed"], result["seeded"]) == (False, [])
-        assert result["seeding_key_gone"] is True
+        assert (result["seeding_key"], result["seeding_key_gone"]) == ("", False)
     return result
 
 
@@ -689,7 +692,9 @@ def test_always_deletes_the_key_a_mint_the_gateway_refuses_made_no_key_and_seeds
         "the gateway refused to make the seeding key (POST /key/generate: HTTP 403), so none was"
         " made"
     ]
-    assert state.calls == [SERVERS, MINT]
+    # Gone is said only of a key that was looked for: also after a refusal, by its name.
+    assert state.calls == [SERVERS, MINT, DELETE, KEYS]
+    assert state.asked_to_delete == [{"key_aliases": [result["seeding_key"]]}]
     assert (result["changed"], result["seeding_key_gone"]) == (False, True)
     assert state.stored == {}
 
@@ -1006,47 +1011,243 @@ def test_checks_before_it_seeds_a_server_without_allowed_tools_is_refused_and_no
     assert spec["required"] is True and "default" not in spec
 
 
-def test_always_deletes_the_key_a_run_that_is_ended_from_outside_while_it_stores_still_deletes(
-    stand_in, kit, oauth_stand_in, monkeypatch
-):
-    # F7: SIGTERM between the mint and the delete left the key.
+# ---- review round 2: a signal to end the run, delivered as the system delivers one ----
+
+SIGNALS = [signal.SIGTERM, signal.SIGHUP]
+
+
+@pytest.fixture
+def signalled():
+    """Leave SIGTERM and SIGHUP as they were found, whatever a test let a run take."""
+    found = {each: signal.getsignal(each) for each in SIGNALS}
+    yield
+    for each, handler in found.items():
+        signal.signal(each, handler)
+
+
+def deliver(signum, run=None):
+    """Send this process ``signum`` as the system does, to its main thread, where the module's
+    handler runs. With ``run``, come back once the run has recorded it; without, once the main
+    thread has had the time to take it."""
+    signal.pthread_kill(threading.main_thread().ident, signum)
+    if run is None:
+        time.sleep(0.3)
+    until = time.monotonic() + 10
+    while run is not None and run.interrupted is None and time.monotonic() < until:
+        time.sleep(0.01)
+
+
+def taking_signals(stand_in, kit, oauth, **changed):
+    """A run with the module's own handlers installed, as ``main`` installs them."""
+    run = mcp_oauth_seed.Run(params(kit, stand_in.url, oauth, **changed), False)
+    mcp_oauth_seed.take_signals(run)
+    return run
+
+
+def ended(run, stand_in, kit, oauth, signum):
+    """Carry ``run`` out. It failed saying that it was ended from outside, said no value, and what
+    it says of the seeding key is what the stand-in has."""
     state = stand_in.state
-    state.configure()
-    run = mcp_oauth_seed.Run(params(kit, stand_in.url, oauth_stand_in), False)
-    monkeypatch.setattr(
-        mcp_oauth_seed.Gateway,
-        "store_credential",
-        lambda *_args: run.ended(signal.SIGTERM),
-    )
     result = mcp_oauth_seed.carried_out(run)
-    assert "ended from outside (signal %d)" % signal.SIGTERM in result["failure"]
-    assert DELETE in state.calls
-    assert result["seeding_key_gone"] is True
-    assert no_key_is_left(state)
+    said = json.dumps(result)
+    for value in secret_values(stand_in, kit, oauth):
+        assert value not in said
+    assert not HASH_SHAPED.search(said)
+    assert "The run was ended from outside (signal %d)" % signum in result["failure"]
+    assert "The module failed" not in result["failure"]
+    assert result["problems"] != []
+    # The truth of the stand-in: gone is said exactly when no key of this run is left there.
+    assert result["seeding_key_gone"] is no_key_is_left(state)
+    if not no_key_is_left(state):
+        assert "seeding key not deleted" in result["failure"]
+    # Nothing was stored once the signal was recorded.
     assert (result["seeded"], state.stored) == ([], {})
+    return result
 
 
-def test_always_deletes_the_key_a_signal_that_comes_while_the_key_is_deleted_does_not_stop_the_delete(
-    stand_in, kit, oauth_stand_in, monkeypatch
+@pytest.mark.parametrize("signum", SIGNALS)
+@pytest.mark.parametrize("delete_works", [True, False])
+def test_ended_from_outside_while_the_mint_is_under_way_and_then_answered_the_key_is_deleted(
+    stand_in, kit, oauth_stand_in, signalled, signum, delete_works
 ):
-    # F7: once the cleanup runs, a signal is noted and the cleanup goes on to its end.
+    # F9 (a): the signal comes while the request that makes the key is in flight.
     state = stand_in.state
     state.configure()
-    run = mcp_oauth_seed.Run(params(kit, stand_in.url, oauth_stand_in), False)
-    delete = mcp_oauth_seed.Gateway.delete_key
+    state.keeps_deleted_keys = not delete_works
+    run = taking_signals(stand_in, kit, oauth_stand_in)
+    state.on_request[MINT] = lambda: deliver(signum, run)
+    result = ended(run, stand_in, kit, oauth_stand_in, signum)
+    assert run.interrupted == signum
+    assert len(state.minted) == 1
+    assert state.asked_to_delete == [{"keys": [state.minted[0]]}]
+    # No store with a credential: the one request to the credential route is the proof, empty.
+    assert state.calls[:4] == [SERVERS, MINT, DELETE, STORE]
+    assert no_key_is_left(state) is delete_works
+    assert (
+        "server example_mail (pinned-id-of-example_mail): not attempted, the run was ended from"
+        " outside"
+    ) in result["report"]
 
-    def interrupted(self, value=None, alias=None):
-        run.ended(signal.SIGHUP)
-        return delete(self, value=value, alias=alias)
 
-    monkeypatch.setattr(mcp_oauth_seed.Gateway, "delete_key", interrupted)
+@pytest.mark.parametrize("signum", SIGNALS)
+@pytest.mark.parametrize("answer", ["an error", "too deep", "no answer"])
+@pytest.mark.parametrize("delete_works", [True, False])
+def test_ended_from_outside_while_a_mint_nobody_confirms_is_under_way_the_key_is_deleted_by_name(
+    stand_in, kit, oauth_stand_in, signalled, signum, answer, delete_works
+):
+    # F9 (b): the same, and the gateway makes the key and answers 500, or what cannot be read.
+    state = stand_in.state
+    state.configure()
+    state.keeps_deleted_keys = not delete_works
+    state.breaks[MINT] = [answer]
+    run = taking_signals(stand_in, kit, oauth_stand_in)
+    state.on_request[MINT] = lambda: deliver(signum, run)
+    result = ended(run, stand_in, kit, oauth_stand_in, signum)
+    assert len(state.minted) == 1
+    assert state.asked_to_delete == [{"key_aliases": [result["seeding_key"]]}]
+    assert state.calls == [SERVERS, MINT, DELETE, KEYS]
+    assert no_key_is_left(state) is delete_works
+
+
+@pytest.mark.parametrize("signum", SIGNALS)
+@pytest.mark.parametrize("delete_works", [True, False])
+def test_ended_from_outside_right_after_the_mint_returned_and_before_the_store_the_key_is_deleted(
+    stand_in, kit, oauth_stand_in, signalled, signum, delete_works, monkeypatch
+):
+    # F9 (c): the transition between the mint and the store, which no guard covered.
+    state = stand_in.state
+    state.configure()
+    state.keeps_deleted_keys = not delete_works
+    run = taking_signals(stand_in, kit, oauth_stand_in)
+    mint = mcp_oauth_seed.Gateway.mint_key
+
+    def minted_and_then_signalled(self, body):
+        value = mint(self, body)
+        deliver(signum, run)  # the real signal, taken by the module's handler
+        return value
+
+    monkeypatch.setattr(mcp_oauth_seed.Gateway, "mint_key", minted_and_then_signalled)
+    result = ended(run, stand_in, kit, oauth_stand_in, signum)
+    assert run.interrupted == signum
+    assert state.asked_to_delete == [{"keys": [state.minted[0]]}]
+    assert state.calls[:4] == [SERVERS, MINT, DELETE, STORE]
+    assert no_key_is_left(state) is delete_works
+    assert result["seeding_key"] in result["failure"]
+
+
+@pytest.mark.parametrize("signum", SIGNALS)
+def test_ended_from_outside_while_a_credential_is_stored_the_next_is_not_started_and_the_key_goes(
+    stand_in, kit, oauth_stand_in, signalled, signum
+):
+    # F9: a recorded signal is acted on at the next safe point, and the cleanup still runs.
+    state = stand_in.state
+    state.configure()
+    state.configure("example_files", "pinned-id-of-example_files", ["read_file"])
+    given = params(kit, stand_in.url, oauth_stand_in)
+    given["servers"].append(
+        dict(
+            given["servers"][0],
+            name="example_files",
+            server_id="pinned-id-of-example_files",
+            allowed_tools=["read_file"],
+        )
+    )
+    given["tool_scopes"]["example_files"] = {"read_file": [READ]}
+    run = taking_signals(
+        stand_in,
+        kit,
+        oauth_stand_in,
+        servers=given["servers"],
+        tool_scopes=given["tool_scopes"],
+    )
+    state.on_request[STORE] = lambda: deliver(signum, run)
+    result = mcp_oauth_seed.carried_out(run)
+    assert "The run was ended from outside (signal %d)" % signum in result["failure"]
+    # The store that was under way was let finish; the next one was never sent.
+    assert result["seeded"] == ["example_mail"]
+    assert list(state.stored) == [(kit.OWNER, kit.PERSONAL_ID)]
+    assert (
+        "server example_files (pinned-id-of-example_files): not attempted, the run was ended"
+        " from outside"
+    ) in result["report"]
+    assert result["seeding_key_gone"] is True
+    assert no_key_is_left(state)
+
+
+@pytest.mark.parametrize("signum", SIGNALS)
+def test_ended_from_outside_while_the_key_is_deleted_the_delete_and_the_look_go_on_to_their_end(
+    stand_in, kit, oauth_stand_in, signalled, signum
+):
+    state = stand_in.state
+    state.configure()
+    run = taking_signals(stand_in, kit, oauth_stand_in)
+    state.on_request[DELETE] = lambda: deliver(signum, run)
     result = mcp_oauth_seed.carried_out(run)
     assert result["seeding_key_gone"] is True
     assert no_key_is_left(state)
+    assert result["seeded"] == ["example_mail"]
     assert (
-        "ended from outside (signal %d) while the seeding key was deleted"
-        % signal.SIGHUP
+        "The run was ended from outside (signal %d) before it was done; the seeding key %s was"
+        " looked for and is gone" % (signum, result["seeding_key"])
     ) in result["failure"]
+
+
+@pytest.mark.parametrize("signum", SIGNALS)
+def test_ended_from_outside_before_the_mint_while_the_gateway_is_asked_no_further_request_is_sent(
+    stand_in, kit, oauth_stand_in, signalled, signum
+):
+    # F10: the signal was taken for "no answer" by what catches every error of a request.
+    state = stand_in.state
+    state.configure()
+    run = taking_signals(stand_in, kit, oauth_stand_in)
+    state.on_request[SERVERS] = lambda: deliver(signum) or "no answer"
+    result = mcp_oauth_seed.carried_out(run)
+    assert result["failure"] == (
+        "The run was ended from outside (signal %d) before it was done." % signum
+    )
+    assert result["problems"] == [result["failure"].rstrip(".")]
+    assert state.calls == [SERVERS]
+    assert (result["seeding_key"], result["seeding_key_gone"]) == ("", False)
+    assert (result["changed"], state.minted, state.stored) == (False, [], {})
+
+
+@pytest.mark.parametrize("signum", SIGNALS)
+def test_ended_from_outside_while_a_token_is_redeemed_the_next_credential_is_not_redeemed(
+    stand_in, kit, oauth_stand_in, signalled, signum
+):
+    # F10: the redeem loop said "no answer (Stop)" of this credential and went on to the next.
+    state = stand_in.state
+    state.configure()
+    state.configure("example_files", "pinned-id-of-example_files", ["read_file"])
+    given = params(kit, stand_in.url, oauth_stand_in)
+    given["servers"].append(
+        dict(
+            given["servers"][0],
+            name="example_files",
+            server_id="pinned-id-of-example_files",
+            allowed_tools=["read_file"],
+            credential="files",
+        )
+    )
+    given["credentials"]["files"] = dict(given["credentials"]["mail"])
+    given["tool_scopes"]["example_files"] = {"read_file": [READ]}
+    run = taking_signals(
+        stand_in,
+        kit,
+        oauth_stand_in,
+        servers=given["servers"],
+        credentials=given["credentials"],
+        tool_scopes=given["tool_scopes"],
+    )
+    token = ("POST", "/token")
+    oauth_stand_in.state.on_request[token] = lambda: deliver(signum) or "no answer"
+    result = mcp_oauth_seed.carried_out(run)
+    assert result["failure"] == (
+        "The run was ended from outside (signal %d) before it was done." % signum
+    )
+    assert oauth_stand_in.state.calls == [token]
+    assert state.calls == []
+    assert (result["seeding_key"], result["seeding_key_gone"]) == ("", False)
 
 
 def test_always_deletes_the_key_the_module_takes_sigterm_and_sighup_for_the_length_of_the_run(
@@ -1066,7 +1267,8 @@ def test_always_deletes_the_key_the_module_takes_sigterm_and_sighup_for_the_leng
         with pytest.raises(SystemExit):
             mcp_oauth_seed.main()
     capsys.readouterr()
-    assert sorted(taken) == sorted([signal.SIGTERM, signal.SIGHUP])
-    with pytest.raises(mcp_oauth_seed.Stop) as stopped:
+    assert sorted(taken) == sorted(SIGNALS)
+    # That run asked for no key, so a signal ends it where it is.
+    with pytest.raises(mcp_oauth_seed.Ended) as stopped:
         taken[signal.SIGTERM](signal.SIGTERM, None)
     assert "ended from outside" in str(stopped.value)

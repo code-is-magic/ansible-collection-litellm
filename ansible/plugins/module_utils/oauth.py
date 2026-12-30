@@ -22,6 +22,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import re
 import secrets
 import urllib.error
@@ -234,7 +235,12 @@ def _granted(step, token_url, form, timeout, validate_certs):
     if not isinstance(access, str) or not access:
         raise OAuthError("%s: the answer holds no access token" % step, status)
     lasts = answer.get("expires_in")
-    if isinstance(lasts, bool) or not isinstance(lasts, (int, float)) or lasts < 0:
+    if (
+        isinstance(lasts, bool)
+        or not isinstance(lasts, (int, float))
+        or not math.isfinite(lasts)  # 1e999, Infinity, NaN: JSON as Python reads it
+        or lasts < 0
+    ):
         lasts = 0  # not said, or not a time: nothing is known of how long it lasts
     scope = answer.get("scope")
     if scope is not None and not isinstance(scope, str):

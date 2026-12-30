@@ -40,8 +40,11 @@ description:
     was not confirmed, or the key was never seen admitted, the gateway's list of keys is read
     with the master key and must show no key of that name and no key with the seeding key's id.
     A key that is not established gone either way fails the run, also when the seed worked.
-  - A run that is told to end (C(SIGTERM), C(SIGHUP)) after the key was made still deletes it. A
-    run that is killed outright cannot. It leaves a key whose name begins C(oauth-seed-), which
+  - A run that is told to end (C(SIGTERM), C(SIGHUP)) before it asks for the key starts no
+    further request and fails saying that it was ended. From the request that makes the key on,
+    the signal is only recorded. No further credential is stored, the key is deleted and looked
+    for, and the run then fails saying that it was ended and what became of the key. A run that
+    is killed outright cannot do that. It leaves a key whose name begins C(oauth-seed-), which
     lasts O(key_lifetime) at most.
   - A seed is a real write. An apply stores each credential again every time and reports
     C(changed), whatever was stored before. The gateway does not show whose token it holds, so
@@ -231,8 +234,9 @@ seeding_key:
   sample: oauth-seed-20260102T030405-1a2b3c4d
 seeding_key_gone:
   description:
-    - Whether no seeding key of this run is left. True when none was made, and when the one made
-      was deleted and proved refused. False when that could not be proved.
+    - Whether this run established that the seeding key it asked for is not there. True only
+      then. False when that could not be established, and also in a run that asked for no key
+      (check mode, or a run that stopped before): RV(seeding_key) is empty then.
   returned: always
   type: bool
 failure:
@@ -282,6 +286,18 @@ class Stop(Exception):
     """The run cannot go on: the message is this module's own words."""
 
 
+class Ended(BaseException):
+    """The run was told to end from outside (SIGTERM, SIGHUP) before a seeding key was asked for.
+
+    It is no ``Exception`` on purpose: what catches every error of a request and says "no answer"
+    (``Gateway._ask``, ``oauth._ask``) must not take it for one and let the run go on to its next
+    request. It passes through all of that to ``carried_out``, which says that the run was ended.
+    """
+
+
+ENDED = "The run was ended from outside (signal %d) before it was done"
+
+
 def argument_spec():
     server = dict(
         name=dict(type="str", required=True),
@@ -328,9 +344,11 @@ class Run:
         # Whether the seeding key was seen to be admitted to the credential route: a store with
         # it was answered otherwise than 401 or 403.
         self.admitted = False
-        # Whether the seeding key is being cleaned up. A signal that comes then does not end the
-        # run: it is kept in ``interrupted``, and the cleanup goes on to its end.
-        self.cleaning = False
+        # Whether a signal is only recorded. It is, from before the request that makes the
+        # seeding key is sent and for the rest of the run: the signal is kept in ``interrupted``,
+        # no further store is started, and the run goes to the cleanup of the key and then fails
+        # saying that it was ended. Before that, a signal ends the run where it is (``Ended``).
+        self.holding = False
         self.interrupted = None
         self.result = {
             "changed": False,
@@ -339,7 +357,8 @@ class Run:
             "seeded": [],
             "would_seed": [],
             "seeding_key": "",
-            "seeding_key_gone": True,
+            # True only once this run has established that the key it asked for is not there.
+            "seeding_key_gone": False,
         }
 
     def hide(self, text):
@@ -371,15 +390,15 @@ class Run:
         return result
 
     def ended(self, signum):
-        """The run was told to end from outside (SIGTERM, SIGHUP). It stops as a failure where
-        it is, so that a seeding key that was made is still deleted; once the key is being
-        deleted, the signal is noted and the delete goes on."""
-        if self.cleaning:
+        """The run was told to end from outside (SIGTERM, SIGHUP).
+
+        Before a seeding key is asked for there is nothing to clean up: the run ends where it is,
+        and no further request is started. From then on (``holding``) the signal raises nothing,
+        wherever it comes: it is recorded, and ``seed`` acts on it at its safe points."""
+        if self.holding:
             self.interrupted = signum
             return
-        raise Stop(
-            "The run was ended from outside (signal %d) before it was done" % signum
-        )
+        raise Ended(ENDED % signum)
 
     def stop(self, problems, summary, mark="REFUSED"):
         self.result["problems"] += problems
@@ -535,41 +554,43 @@ class Run:
             )
         return None
 
-    def unknown_mint(self, name, error):
-        """The gateway did not say whether it made the seeding key. Its value was never read, so
-        it cannot be deleted by value or presented. What can be known: its name. So a delete by
-        that name is sent, and the gateway's list of keys is read for the name."""
-        self.cleaning = True
-        self.result["changed"] = True
-        self.result["seeding_key_gone"] = False
+    def delete_by_name(self, name, made, said):
+        """The cleanup of a seeding key whose value was never read: the gateway refused to make
+        it (``made`` False), or did not say whether it made it (None). ``said`` is how. A key
+        that may be there cannot be deleted by value or presented. What is known is its name: a
+        delete by that name is sent, and the gateway's list of keys is read for the name. None
+        when the list shows no such key, or the failure. It raises nothing."""
         try:
-            deleted = "HTTP %s" % self.gateway.delete_key(alias=name)
-        except Exception:  # pylint: disable=broad-exception-caught
-            deleted = "no answer"
-        listed = self.listed(name)
-        said = (
-            "the gateway did not confirm making it (%s), so its value was never read and it could"
-            " not be presented to prove it refused; a delete by its name answered %s"
-            % (error, deleted)
+            try:
+                deleted = "HTTP %s" % self.gateway.delete_key(alias=name)
+            except Exception:  # pylint: disable=broad-exception-caught
+                deleted = "no answer"
+            listed = self.listed(name)
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            # Its kind, never its text. The key is not established gone, and that is what is said.
+            return mcp_oauth.not_deleted(
+                name,
+                self.lifetime,
+                "could not be seen to be gone (%s)" % type(error).__name__,
+            )
+        how = (
+            "the gateway refused to make it (%s)" % said
+            if made is False
+            else "the gateway did not confirm making it (%s), so its value was never read and it"
+            " could not be presented to prove it refused" % said
         )
+        how += "; a delete by its name answered %s" % deleted
         if listed is None:
             self.result["seeding_key_gone"] = True
             self.result["report"].append(
                 "seeding key %s: %s, and the gateway's list of keys shows no key of that name"
-                % (name, said)
+                % (name, how)
             )
-            self.stop(
-                [
-                    "the gateway did not confirm making the seeding key %s (%s); no key of that"
-                    " name is listed now" % (name, error)
-                ],
-                "Nothing was seeded",
-            )
-        how = "may exist: %s, and the gateway's list of keys %s" % (said, listed)
-        self.stop(
-            [mcp_oauth.not_deleted(name, self.lifetime, how)],
-            "Nothing was seeded",
-            "WRONG",
+            return None
+        return mcp_oauth.not_deleted(
+            name,
+            self.lifetime,
+            "may exist: %s, and the gateway's list of keys %s" % (how, listed),
         )
 
     def delete(self, name, value):
@@ -642,8 +663,15 @@ class Run:
         )
 
     def store(self, value, grants):
-        """Step 7: each server's credential, with the seeding key. The failure, or None."""
+        """Step 7: each server's credential, with the seeding key. The failure, or None. No
+        store is started once a signal to end the run was recorded."""
         for place, server in enumerate(self.servers):
+            if self.interrupted is not None:
+                self.result["report"] += [
+                    "%s: not attempted, the run was ended from outside" % self.called(each)
+                    for each in self.servers[place:]
+                ]
+                return None
             try:
                 self.gateway.store_credential(
                     server["server_id"],
@@ -682,73 +710,97 @@ class Run:
         return None
 
     def seed(self, grants):
-        """Steps 6 to 8: make the seeding key, store with it, and always delete it."""
+        """Steps 6 to 8: make the seeding key, store with it, and always delete it.
+
+        From before the request that makes the key is sent, a signal to end the run raises
+        nothing and is only recorded (``holding``). Everything from that request on is under one
+        guard, whose cleanup deletes the key by its value when that was read and by its name
+        otherwise, and judges whether it is gone, whatever happened in between."""
         name = mcp_oauth.alias(
             time.strftime("%Y%m%dT%H%M%S", time.gmtime()), secrets.token_hex(4)
         )
-        self.result["seeding_key"] = name
         body = mcp_oauth.mint_body(
             self.user_id,
             self.lifetime,
             [server["server_id"] for server in self.servers],
             name,
         )
-        value = None
+        self.holding = True
+        self.result["seeding_key"] = name
+        self.result["seeding_key_gone"] = False
+        # made: True, False (the gateway refused: it made none) or None (it did not say).
+        value, made, said, wrong, left = None, None, "nothing was read", None, None
         try:
-            value = self.gateway.mint_key(body)
-        except GatewayError as error:
-            if refused(error):
-                self.result["report"].append(NOTHING_WRITTEN)
-                self.stop(
-                    [
-                        "the gateway refused to make the seeding key (%s), so none was made"
-                        % error
-                    ],
-                    "Nothing was seeded",
+            try:
+                value = self.gateway.mint_key(body)
+                made = True
+            except GatewayError as error:
+                made, said = (False if refused(error) else None), str(error)
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                # An answer nobody could read, or anything else once the request was on its way:
+                # the key may have been made. The error's kind is said, never its text.
+                said = "POST /key/generate: %s" % type(error).__name__
+            if value is not None:
+                self.learned.append(value)
+                self.result["changed"] = True
+                self.result["report"].append(
+                    "seeding key %s: made for the user %s, to last %s, let reach the gateway's"
+                    " server-management routes (%s and under) and, of the servers, the declared"
+                    " ones only"
+                    % (name, self.user_id, self.lifetime, mcp_oauth.CREDENTIAL_ROUTES)
                 )
-            self.unknown_mint(name, error)
-        except Exception as error:  # pylint: disable=broad-exception-caught
-            # Anything else that happened once the request was on its way, an answer nobody could
-            # read and a signal included: the key may have been made, so it is deleted by its name
-            # and looked for. The error's kind is said, never its text.
-            said = (
-                str(error) if isinstance(error, Stop) else type(error).__name__
-            ).rstrip(".")
-            self.unknown_mint(name, "POST /key/generate: %s" % said)
-        problems = []
-        try:
-            self.learned.append(value)
-            self.result["changed"] = True
-            self.result["seeding_key_gone"] = False
-            self.result["report"].append(
-                "seeding key %s: made for the user %s, to last %s, let reach the gateway's"
-                " server-management routes (%s and under) and, of the servers, the declared ones"
-                " only" % (name, self.user_id, self.lifetime, mcp_oauth.CREDENTIAL_ROUTES)
-            )
-            wrong = self.store(value, grants)
-            if wrong:
-                problems.append(wrong)
-        except Stop as stop:
-            # Ended from outside while it stored: said with what the delete below finds.
-            problems.append(str(stop))
+                wrong = self.store(value, grants)
+            elif made is None:
+                self.result["changed"] = True
         finally:
-            # Whatever became of the seed, an error nobody expected and a signal included. A
-            # signal that comes from here on does not end the run before the key is deleted.
-            self.cleaning = True
-            left = self.delete(name, value)
+            # Whatever became of the mint and of the seed, an error nobody expected included.
+            try:
+                if value is not None:
+                    left = self.delete(name, value)
+                else:
+                    left = self.delete_by_name(name, made, said)
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                left = mcp_oauth.not_deleted(
+                    name,
+                    self.lifetime,
+                    "could not be seen to be gone (%s)" % type(error).__name__,
+                )
             if left:
-                problems.append(left)
+                self.result["seeding_key_gone"] = False
                 self.result["problems"].append(left)
                 self.result["report"].append("WRONG: %s" % left)
             if self.interrupted is not None:
-                problems.append(
-                    "the run was ended from outside (signal %d) while the seeding key was"
-                    " deleted" % self.interrupted
+                self.result["problems"].append(ENDED % self.interrupted)
+        problems = []
+        if self.interrupted is not None:
+            problems.append(
+                "%s; %s"
+                % (
+                    ENDED % self.interrupted,
+                    "the seeding key %s is not established gone" % name
+                    if left
+                    else "the seeding key %s was looked for and is gone" % name,
                 )
-        self.result["report"].append(EVERY_TIME)
+            )
+        if value is None and made is False:
+            problems.append(
+                "the gateway refused to make the seeding key (%s), so none was made" % said
+            )
+        elif value is None and not left:
+            problems.append(
+                "the gateway did not confirm making the seeding key %s (%s); no key of that name"
+                " is listed now" % (name, said)
+            )
+        if value is None:
+            self.result["report"] += ["REFUSED: %s" % each for each in problems]
+        else:
+            self.result["report"].append(EVERY_TIME)
+        problems += [each for each in (wrong, left) if each]
         if problems:
             self.result["problems"] = problems
-            raise Stop("; ".join(problems))
+            raise Stop(
+                ("Nothing was seeded: " if value is None else "") + "; ".join(problems)
+            )
 
     def run(self):
         self.check_declaration()
@@ -774,9 +826,9 @@ def carried_out(run):
     try:
         run.run()
         failure = ""
-    except (Stop, GatewayError) as stop:
+    except (Stop, GatewayError, Ended) as stop:
         failure = str(stop).rstrip(".") + "."
-        if isinstance(stop, GatewayError):
+        if isinstance(stop, (GatewayError, Ended)):
             run.result["problems"].append(str(stop))
     except Exception as error:  # pylint: disable=broad-exception-caught
         # Its kind and where, never its text: an error can quote what it was handling.
@@ -794,12 +846,17 @@ def carried_out(run):
     return result
 
 
+def take_signals(run):
+    """Let ``run`` take SIGTERM and SIGHUP, so that a run that is told to end after it asked for a
+    seeding key still deletes the key (``Run.ended``)."""
+    for each in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(each, lambda signum, _frame: run.ended(signum))
+
+
 def main():
     module = AnsibleModule(argument_spec=argument_spec(), supports_check_mode=True)
     run = Run(module.params, module.check_mode)
-    # A run that is told to end between making the seeding key and deleting it still deletes it.
-    for each in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(each, lambda signum, _frame: run.ended(signum))
+    take_signals(run)
     result = carried_out(run)
     if result["failure"]:
         module.fail_json(msg=result["failure"], **result)

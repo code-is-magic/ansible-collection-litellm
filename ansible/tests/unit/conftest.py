@@ -215,6 +215,8 @@ class State:
         self.redirects = {}  # (method, path) -> the address it sends the asker on to
         self.breaks = {}  # (method, path) -> after doing it: "an error", "no answer" or
         # "too deep" (HTTP 200 with JSON nested deeper than a reader goes), in order
+        self.on_request = {}  # (method, path) -> called once when such a request has come, before
+        # anything is done with it; if it gives "no answer", the connection is closed without one
         self.calls = []  # (method, path without its query), in order
         self.addresses = []  # each request's path as it came, query included
         self.headers = []  # each request's headers, names in lowercase
@@ -509,6 +511,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         state.calls.append((self.command, path))
         state.addresses.append(self.path)
         state.headers.append({name.lower(): value for name, value in self.headers.items()})
+        happens = state.on_request.pop((self.command, path), None)
+        if happens and happens() == "no answer":
+            self.close_connection = True
+            return None
         queued = state.fails.get((self.command, path))
         if queued:
             return self.say(queued.pop(0), {"error": "the stand-in was told to fail"})

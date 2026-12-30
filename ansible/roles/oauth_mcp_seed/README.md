@@ -220,9 +220,16 @@ seeded server for its user.
 
 ### A run that is ended from outside
 
-A run that is told to end (`SIGTERM`, `SIGHUP`) after the key was made still deletes the key and
-looks for it, and then fails saying that it was ended. A run that is killed outright (`SIGKILL`,
-a host that goes down) cannot clean up. What it leaves behind is one key of
+A run that is told to end (`SIGTERM`, `SIGHUP`) before it asks the gateway for the key starts no
+further request, and fails with `The run was ended from outside (signal <n>) before it was done`.
+
+From the request that makes the key on, such a signal is only recorded, wherever it comes: while
+that request is under way, right after it, while a credential is stored or while the key is
+deleted. The run starts no further store, deletes the key (by its value when the gateway gave it,
+by its name otherwise) and looks whether it is gone. Then it fails with the same words and with
+what became of the key: that it is gone, or `seeding key not deleted`.
+
+A run that is killed outright (`SIGKILL`, a host that goes down) cannot clean up. What it leaves behind is one key of
 `oauth_mcp_seed_user_id` whose name begins `oauth-seed-`, followed by the UTC time it was made
 and eight random characters. It lasts `oauth_mcp_seed_key_lifetime` at most, 15 minutes by
 default. Look for keys of that prefix in the gateway and delete them.
@@ -250,8 +257,9 @@ A line that begins `REFUSED:` or `WRONG:` is a failure, and the play stops after
 The role sets no fact. What the module returned is in `oauth_mcp_seed_seeded`, which the role
 registers, and it holds no value: `report` (the lines above), `failure` (empty when all went
 well), `seeded` (the names of the servers a credential was stored for), `would_seed` (the same
-for a look with `--check`), `seeding_key` (the key's name, never its value) and
-`seeding_key_gone`.
+for a look with `--check`), `seeding_key` (the name of the key the run asked for, never its
+value; empty when it asked for none) and `seeding_key_gone` (true only when this run established
+that the key it asked for is not there; false in a run that asked for none, such as a look).
 
 | The failure says | What to do |
 | --- | --- |
