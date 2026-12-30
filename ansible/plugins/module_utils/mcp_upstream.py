@@ -55,8 +55,11 @@ HIDDEN = "[hidden]"
 CUT = 120
 # A piece of a credential at least this long is hidden too: an upstream may quote a part of one.
 SHORTEST = 8
-# What follows the word Bearer, unless it is already hidden: a text can be cleaned twice.
-BEARER = re.compile(r"(?i)\bbearer\s+(?!\[hidden\])\S+")
+# What follows the word Bearer is hidden whole, whatever it is. Only a value that is nothing but
+# the mark of something hidden, with closing punctuation at most, is left as it is: a text can
+# be cleaned twice, and a second cleaning changes nothing.
+BEARER = re.compile(r"(?i)\bbearer\s+(\S+)")
+ONLY_HIDDEN = re.compile(r"""^\[hidden\][)\]}>"'.,;:!?]*$""")
 
 AS_EXPECTED = "as expected"
 REPORTED = "reported"
@@ -84,10 +87,17 @@ def clean(text, secrets=(), names=(), cut=CUT):
         text = _pieces_hidden(text, secret)
     for name in sorted({each for each in names if each}, key=len, reverse=True):
         text = re.sub(re.escape(name), HIDDEN, text, flags=re.IGNORECASE)
-    text = BEARER.sub("Bearer %s" % HIDDEN, text)
+    text = BEARER.sub(_bearer_hidden, text)
     text = " ".join(text.split())
     text = "".join(each if each.isprintable() else "?" for each in text)
     return text if len(text) <= cut else text[:cut] + "..."
+
+
+def _bearer_hidden(found):
+    """The word Bearer and what follows it, with no part of a value kept."""
+    if ONLY_HIDDEN.match(found.group(1)):
+        return found.group(0)
+    return "Bearer %s" % HIDDEN
 
 
 def _pieces_hidden(text, secret):

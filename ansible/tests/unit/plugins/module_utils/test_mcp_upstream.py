@@ -559,3 +559,47 @@ def test_keeps_values_out_of_sight_what_an_upstream_says_is_cut_cleaned_and_on_o
     assert clean({"message": secret}, [secret]) == ""
     # A short secret is hidden whole, and never by its pieces.
     assert clean("abc is in abcdef", ["abc"]) == "[hidden] is in [hidden]def"
+
+
+@pytest.mark.parametrize(
+    "said, cleaned",
+    [
+        # Another token than the one held, which shares its first characters with it: the piece
+        # that is the held one's is hidden first, and what is left of the other may not stay.
+        ("Bearer %s-and-the-rest-of-another" % TOKEN[:16], "Bearer [hidden]"),
+        ("bearer %sREST" % TOKEN, "Bearer [hidden]"),
+        ("BEARER\t%sREST)" % TOKEN[:9], "Bearer [hidden]"),
+        ("Bearer [hidden]REST-OF-A-TOKEN", "Bearer [hidden]"),
+        ("Bearer x[hidden]", "Bearer [hidden]"),
+        ("Bearer [hidden][hidden]", "Bearer [hidden]"),
+        ("(sent with Bearer %s)" % TOKEN, "(sent with Bearer [hidden])"),
+        ('"Bearer [hidden]"); as expected', '"Bearer [hidden]"); as expected'),
+        ("Bearer [hidden]", "Bearer [hidden]"),
+        ("Bearer something-else-entirely", "Bearer [hidden]"),
+    ],
+)
+def test_keeps_values_out_of_sight_nothing_of_a_value_stays_after_the_word_bearer(
+    said, cleaned
+):
+    once = mcp_upstream.clean(said, [TOKEN])
+    assert once == cleaned
+    assert "REST" not in once and "rest-of" not in once
+    # Cleaning what is clean changes nothing.
+    assert mcp_upstream.clean(once, [TOKEN]) == once
+
+
+def test_keeps_values_out_of_sight_another_bearer_that_begins_as_the_held_one_is_hidden_whole(
+    upstream,
+):
+    other = TOKEN[:20] + "-TAIL-OF-ANOTHER-TOKEN-9876543210"
+    upstream.state.tools["send_thing"] = fake_upstream.refuses(
+        -32021, "Expected Bearer %s and got" % other
+    )
+    asked = opened(upstream)
+    outcome = asked.call("send_thing", {})
+    judged = mcp_upstream.judged("send", "send_thing", -32021, outcome)
+    said = json.dumps([outcome, judged])
+    assert "TAIL-OF-ANOTHER" not in said
+    assert "9876543210" not in said
+    assert "Expected Bearer [hidden] and got" in outcome["message"]
+    nothing_hidden_is_said(upstream, outcome, judged)
