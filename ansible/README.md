@@ -5,14 +5,29 @@
 Roles for a [LiteLLM](https://docs.litellm.ai/) gateway that other tooling installs and runs: they
 declare what the gateway serves, and never change or remove what is already there.
 
-Releases are on [GitHub](https://github.com/code-is-magic/ansible-collection-litellm/releases), not on
-Ansible Galaxy. From an empty directory:
+## Install a release
+
+Pin `richard_lynch.litellm` in your own requirements. With a configured Galaxy v3
+server named `private`, install the release through its group endpoint.
 
 ```sh
-gh release download v1.0.0 --repo code-is-magic/ansible-collection-litellm --pattern '*.tar.gz' --pattern SHA256SUMS
-sha256sum --check --strict SHA256SUMS
-ansible-galaxy collection install ./richard_lynch-litellm-1.0.0.tar.gz -p ./collections --offline --no-deps
+ansible-galaxy collection install richard_lynch.litellm:1.0.1 --server private -p ./collections
 ```
+
+A public Galaxy import can finish later than the internal release. Check the
+destination before relying on a particular version. If your registry is unavailable,
+use the original archive from [GitHub Releases](https://github.com/code-is-magic/ansible-collection-litellm/releases)
+in an empty directory. Stop on any checksum mismatch.
+
+```sh
+gh release download v1.0.1 --repo code-is-magic/ansible-collection-litellm --pattern '*.tar.gz' --pattern SHA256SUMS
+sha256sum --check --strict SHA256SUMS
+ansible-galaxy collection install ./richard_lynch-litellm-1.0.1.tar.gz -p ./collections --offline
+```
+
+Keep the registry token in your approved credential store. Never put it in the
+requirements file or a command line. Installing this collection requires no
+LiteLLM administrator credentials.
 
 ## What is in it
 

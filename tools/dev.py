@@ -41,7 +41,8 @@ isn't promised for `env` and `bootstrap`, which set a checkout up: they may writ
 
 `run` takes options before its command (make/bridge.mk makes them from project.mk): --env=NAME
 passes the host's variable on, if it is set; --secret=NAME=op://<vault>/<item>/<field> gives the
-command a secret from 1Password, over a pipe (`hand_over`).
+command a secret from 1Password, over a pipe (`hand_over`). --private-env=NAME uses the same
+pipe for an optional value from the host environment alone.
 """
 
 import collections
@@ -96,6 +97,8 @@ DEV_PORTS = {
 # Images built for a checkout outside compose (the smoke test's) carry this label, valued with the
 # checkout's path, so `clean` finds them.
 CHECKOUT_LABEL = "template-core.checkout"
+# Where compose.yaml mounts a venv inside the checkout, for the editor (.vscode/settings.json).
+VENV_MOUNT = re.compile(r"^ *- [\w-]+:\$\{DEV_WORKSPACE:[^}]*\}/(\S+/\.venv)$", re.MULTILINE)
 SHARED_VOLUMES = ("uv-cache", "pnpm-store")
 APP_PORT = 8000  # of the app's dev server, in the devcontainer
 # `dk` on the host (`make repo-check|apply`: an admin gh token never enters the container, OD-9),
@@ -477,8 +480,21 @@ def env() -> None:
     refresh()
 
 
+def make_mount_points() -> None:
+    """The directories in the checkout that compose.yaml mounts a venv on.
+
+    Docker makes a missing one itself, on Linux as root: `make editor` could then not write its own
+    environment there. Only below a project that is there: `make setup` says when one is missing.
+    """
+    config = ROOT / "compose.yaml"
+    for mount in VENV_MOUNT.findall(config.read_text()) if config.is_file() else ():
+        if (ROOT / mount).parent.is_dir():
+            (ROOT / mount).mkdir(exist_ok=True)
+
+
 def refresh() -> None:
-    """Write .env, and drop a stale dev container so it is rebuilt."""
+    """Write .env and the venvs' mount points, and drop a stale dev container so it is rebuilt."""
+    make_mount_points()
     path = ROOT / ".env"
     body = env_file()
     if not path.is_file() or path.read_text() != body:
@@ -601,21 +617,25 @@ class FromHost:
     """What a command gets from the host's environment, and from 1Password, besides GIT_ENV."""
 
     names: list[str] = dataclasses.field(default_factory=list)
+    private: list[str] = dataclasses.field(default_factory=list)
     references: dict[str, str] = dataclasses.field(default_factory=dict)  # by the secret's name
 
 
 def from_host(args: Sequence[str]) -> tuple[FromHost, list[str]]:
     """`run`'s options, and the command after them."""
     asked, command = FromHost(), list(args)
-    while command and command[0].startswith(("--env=", "--secret=")):
+    while command and command[0].startswith(("--env=", "--secret=", "--private-env=")):
         option, name, *reference = command.pop(0).split("=", 2)
         is_name = re.fullmatch(r"[A-Za-z_]\w*", name, re.ASCII)
-        if not is_name or RESERVED.fullmatch(name) or (option == "--env" and reference):
+        if not is_name or RESERVED.fullmatch(name) or (option != "--secret" and reference):
             msg = (
                 f"`{name}` can't be passed into the devcontainer: it is no variable's name, or one"
                 " that the devcontainer sets itself (project.mk: FORWARD_ENV, SECRETS_FOR_...)"
             )
             raise DevError(msg)
+        if option == "--private-env":
+            asked.private.append(name)
+            continue
         if option == "--env":
             asked.names.append(name)
             continue
@@ -624,6 +644,9 @@ def from_host(args: Sequence[str]) -> tuple[FromHost, list[str]]:
         if not re.fullmatch(r"op://[^/]+/[^/]+/.+", asked.references[name]):
             msg = f"SECRET_{name} has to be where 1Password keeps it (op://<vault>/<item>/<field>)"
             raise DevError(msg)
+    if set(asked.names).intersection(asked.private):
+        msg = "a private environment variable cannot also be in FORWARD_ENV"
+        raise DevError(msg)
     return asked, command
 
 
@@ -675,7 +698,8 @@ def resolve(asked: FromHost) -> dict[str, str]:
     try:
         with within(OP_LIMIT_S):
             missing = {n: r for n, r in asked.references.items() if n not in found}
-            return found | {n: op_read(n, r) for n, r in missing.items()}
+            private = {n: os.environ[n] for n in asked.private if n in os.environ}
+            return private | found | {n: op_read(n, r) for n, r in missing.items()}
     except TimeoutError as error:
         msg = (
             f"1Password gave no answer in {OP_LIMIT_S}s: is its app unlocked, its prompt approved?"
