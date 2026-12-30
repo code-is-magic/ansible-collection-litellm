@@ -37,6 +37,8 @@ How a test makes it misbehave, each by one field of ``state``:
   ``"code"`` or ``"refresh"`` (the token endpoint says ``invalid_grant``);
 - answer without a ``scope``: ``state.says_scope = False``;
 - send back another ``state`` than it was given: ``state.returns_state = "..."``;
+- userinfo with an address that is not verified: ``state.verified = False`` (or any other value;
+  ``None`` leaves the claim out);
 - userinfo that cannot be read: ``state.userinfo = "no email"``, ``"not JSON"`` or ``"an error"``;
 - any address answering with a status, once per entry: ``state.fails[("POST", "/token")] = [500]``;
 - any address sending its asker elsewhere: ``state.redirects[("POST", "/token")] = "http://..."``.
@@ -96,6 +98,7 @@ class State:
         self.returns_state = (
             None  # the state the redirect carries instead of the one given
         )
+        self.verified = True  # what userinfo says of email_verified; None: nothing
         self.userinfo = "an account"  # or: "no email", "not JSON", "an error"
         self.error_code = (
             None  # what a refusal of the token endpoint has as its error code
@@ -287,10 +290,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self.say(200, "<html>%s</html>" % bearer, "text/html")
         if state.userinfo == "no email":
             return self.say(200, {"sub": "made-up-subject"})
-        return self.say(
-            200,
-            {"sub": "made-up-subject", "email": state.account, "email_verified": True},
-        )
+        answer = {"sub": "made-up-subject", "email": state.account}
+        if state.verified is not None:
+            answer["email_verified"] = state.verified
+        return self.say(200, answer)
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_one  # noqa: N815
 
