@@ -26,8 +26,10 @@ or the kind of failure. Never an answer's body, a header or a token.
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 
@@ -37,6 +39,8 @@ from ansible.module_utils.urls import open_url
 LIMIT = 4 * 1024 * 1024
 # More pages of tools than this is not a list this collection reads to its end.
 PAGES = 50
+# How much of an answer is read at a time.
+CHUNK = 64 * 1024
 # The protocol of the session that declares nothing, and the one whose requests stand alone.
 SESSION_PROTOCOL = "2025-06-18"
 ALONE_PROTOCOL = "2026-07-28"
@@ -158,7 +162,7 @@ def messages(text):
     (``text/event-stream``) whose data are JSON documents. What is neither gives none."""
     try:
         whole = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         whole = None
     if isinstance(whole, dict):
         return [whole]
@@ -173,7 +177,7 @@ def messages(text):
             continue
         try:
             message = json.loads("\n".join(data))
-        except ValueError:
+        except (ValueError, RecursionError):
             message = None
         data = []
         if isinstance(message, dict):
@@ -205,6 +209,30 @@ def answer_to(found, wanted):
     return None
 
 
+class _Events:
+    """The events of a stream as they come in, piece by piece: each line is looked at once."""
+
+    def __init__(self):
+        self.tail = b""
+        self.data = []
+
+    def answered(self, chunk, wanted):
+        """Whether an event that ``chunk`` completes is the answer to the request ``wanted``."""
+        lines = (self.tail + chunk).split(b"\n")
+        self.tail = lines.pop()
+        found = False
+        for line in lines:
+            line = line.rstrip(b"\r")
+            if line.startswith(b"data:"):
+                self.data.append(line[5:])
+                continue
+            if line.strip() or not self.data:
+                continue
+            text, self.data = b"\n".join(self.data).decode("utf-8", "replace"), []
+            found = found or answer_to(messages(text), wanted) is not None
+        return found
+
+
 class Upstream:
     """One upstream MCP server at ``url``, asked with the bearer ``token``. ``secrets`` and
     ``names`` are what no text that leaves this object may hold; the token is always among them."""
@@ -221,6 +249,8 @@ class Upstream:
         self.session = None
         self.protocol = None
         self.number = 0
+        # How many names in the list of tools were not what a tool's name can be, and left out.
+        self.left_out = 0
         # The method of every request that was sent, in order: what a run did.
         self.sent = []
 
@@ -230,25 +260,33 @@ class Upstream:
 
     def _read(self, answer, wanted):
         """The text of ``answer``, and whether it was read to where it ends. A stream of events is
-        read until the message that answers ``wanted`` is in, since a stream may be kept open."""
-        kind = (answer.headers.get("Content-Type") or "").lower()
-        if "text/event-stream" not in kind:
-            return answer.read(LIMIT).decode("utf-8", "replace"), True
-        text, whole = "", True
+        read until the message that answers ``wanted`` is in, since a stream may be kept open.
+
+        It never raises. The read ends, as a part and not the whole, when the bytes that came reach
+        ``LIMIT``, when the run's timeout has passed since the read began, however slowly the
+        upstream sends, and when the connection breaks on the way. Each event is parsed once."""
+        taken, size, whole = [], 0, False
         try:
-            while len(text) < LIMIT:
-                line = answer.readline(LIMIT).decode("utf-8", "replace")
-                if not line:
+            stream = "text/event-stream" in (
+                answer.headers.get("Content-Type") or ""
+            ).lower()
+            events = _Events() if stream and wanted is not None else None
+            deadline = time.monotonic() + self.timeout
+            while size < LIMIT and time.monotonic() < deadline:
+                chunk = answer.read1(min(CHUNK, LIMIT - size))
+                if not chunk:
+                    whole = True
                     break
-                text += line
-                if not line.strip() and (
-                    wanted is None or answer_to(messages(text), wanted) is not None
-                ):
+                size += len(chunk)
+                taken.append(chunk)
+                if events is not None and events.answered(chunk, wanted):
+                    whole = True
                     break
-        except OSError:
-            # The stream stopped on the way: what came is judged, and is said to be a part.
+        except Exception:  # pylint: disable=broad-exception-caught
+            # The answer stopped on the way (the connection broke, it stalled, it is not what a
+            # body is): what came is judged, as a part. Its kind is not said: nothing of it is.
             whole = False
-        return text, whole
+        return b"".join(taken).decode("utf-8", "replace"), whole
 
     def _post(self, method, params=None, headers=None, notification=False):
         """Send one message. The HTTP status, the JSON-RPC messages of the answer and whether the
@@ -289,11 +327,8 @@ class Upstream:
                 answer.close()
         except urllib.error.HTTPError as error:
             status, session = error.code, None
-            try:
-                text, whole = self._read(error, wanted)
-            except (ValueError, AttributeError):
-                # An answer without a body: its status is what is acted on.
-                text, whole = "", True
+            # Its status is kept, whatever becomes of its body.
+            text, whole = self._read(error, wanted)
         except Exception as error:  # pylint: disable=broad-exception-caught
             # Whatever went wrong on the way (refused, timed out, TLS): its kind, never its text.
             kind = type(getattr(error, "reason", None) or error).__name__
@@ -357,7 +392,11 @@ class Upstream:
         )
 
     def tools(self):
-        """The names of the tools the upstream lists, in the session. A read."""
+        """The names of the tools the upstream lists, in the session. A read.
+
+        A name is the upstream's text. One that is not what a tool's name can be (``TOOL``: no
+        space, no control character, 128 characters at most) is left out and counted, never kept:
+        no call can name it, and nothing of it reaches a report."""
         names, cursor = [], None
         for _page in range(PAGES):
             params = {} if cursor is None else {"cursor": cursor}
@@ -369,7 +408,10 @@ class Upstream:
                 name = tool.get("name") if isinstance(tool, dict) else None
                 if not isinstance(name, str) or not name:
                     raise UpstreamError("tools/list: a tool without its name")
-                names.append(name)
+                if TOOL.match(name):
+                    names.append(name)
+                else:
+                    self.left_out += 1
             cursor = result.get("nextCursor")
             if cursor is None or cursor == "":
                 return names
@@ -424,7 +466,10 @@ class Upstream:
                     " answered" % ", ".join(asked)
                 )
             elif not reply["whole"]:
-                why = "the answer's stream stopped before a JSON-RPC answer to the call came"
+                why = (
+                    "an answer that was not read to its end (it broke off, came too slowly or is"
+                    " too long) and holds no JSON-RPC answer to the call"
+                )
             elif reply["messages"]:
                 why = "an answer that holds no JSON-RPC answer to the call"
             else:

@@ -79,6 +79,13 @@ class State:
         self.redirects = {}
         # The methods the stand-in closes the connection on without an answer.
         self.drops = set()
+        # The methods whose answer breaks off in the middle of its body, with HTTP 400.
+        self.truncates = set()
+        # The methods answered by a stream that only ever says it is still working, and for how
+        # many seconds it goes on.
+        self.drips = {}
+        # The methods answered, with HTTP 400, by JSON nested deeper than a parser goes.
+        self.deep = set()
         # How much of the bearer every error quotes: "whole", "half" or None.
         self.quotes = "whole"
 
@@ -189,6 +196,32 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if method in state.drops:
             self.close_connection = True
             return None
+        if method in state.truncates:
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "5000")
+            self.end_headers()
+            self.wfile.write(b'{"jsonrpc": "2.0", "id": 1, "error": {"code"')
+            self.wfile.flush()
+            self.close_connection = True
+            return None
+        if method in state.drips:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            until = time.monotonic() + state.drips[method]
+            self.close_connection = True
+            while time.monotonic() < until:
+                try:
+                    self.wfile.write(b": still working\r\n\r\n")
+                    self.wfile.flush()
+                except OSError:
+                    return None  # the client went away, which is what a test waits for
+                time.sleep(0.1)
+            return None
+        if method in state.deep:
+            return self.say(400, "[" * 200000 + "]" * 200000)
         if state.fails.get(method):
             return self.say(
                 state.fails[method].pop(0),

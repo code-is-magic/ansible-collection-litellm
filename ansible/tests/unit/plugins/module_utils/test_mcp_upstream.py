@@ -295,6 +295,84 @@ def test_cannot_tell_is_never_fine_no_answer_at_all(upstream):
     assert judged["problem"]
 
 
+def test_cannot_tell_is_never_fine_a_stream_that_drips_ends_with_the_timeout(upstream):
+    asked = opened(upstream)
+    upstream.state.drips["tools/call"] = 30
+    asked.timeout = 1
+    began = time.monotonic()
+    outcome = asked.call("send_thing", {})
+    assert time.monotonic() - began < 5
+    assert (outcome["status"], outcome["kind"]) == (200, "none")
+    assert "not read to its end" in outcome["why"]
+    judged = mcp_upstream.judged("send", "send_thing", -32021, outcome)
+    assert judged["verdict"] == "cannot tell"
+    # The same for a request that has to have a result: an error of this file's own words.
+    upstream.state.drips["tools/list"] = 30
+    began = time.monotonic()
+    with pytest.raises(mcp_upstream.UpstreamError) as stopped:
+        asked.tools()
+    assert time.monotonic() - began < 5
+    assert str(stopped.value) == "tools/list: HTTP 200 and no JSON-RPC answer to the request"
+
+
+@pytest.mark.parametrize("how", ["truncates", "deep"])
+def test_cannot_tell_is_never_fine_a_body_that_breaks_off_or_cannot_be_parsed_keeps_its_status(
+    upstream, how
+):
+    asked = opened(upstream)
+    getattr(upstream.state, how).add("tools/call")
+    outcome = asked.call("send_thing", {})
+    assert (outcome["status"], outcome["kind"]) == (400, "none")
+    judged = mcp_upstream.judged("send", "send_thing", -32021, outcome)
+    assert judged["verdict"] == "cannot tell"
+    assert "HTTP 400" in judged["problem"]
+    nothing_hidden_is_said(upstream, outcome, judged)
+    getattr(upstream.state, how).add("tools/list")
+    with pytest.raises(mcp_upstream.UpstreamError) as stopped:
+        asked.tools()
+    assert str(stopped.value) == "tools/list: HTTP 400 and no JSON-RPC answer to the request"
+
+
+def test_cannot_tell_is_never_fine_an_answer_that_cannot_be_read_at_all_never_raises():
+    class Broken:
+        headers = {"Content-Type": "application/json"}
+
+        def read1(self, _size):
+            raise RuntimeError("Bearer %s" % TOKEN)
+
+    asked = mcp_upstream.Upstream("https://mcp.example.com/", TOKEN)
+    assert asked._read(Broken(), 1) == ("", False)
+    assert asked._read(object(), 1) == ("", False)
+
+
+def test_tells_the_code_a_long_stream_is_parsed_event_by_event():
+    events = mcp_upstream._Events()
+    note = b'data: {"jsonrpc": "2.0", "method": "notifications/message"}\r\n\r\n'
+    began = time.monotonic()
+    for _each in range(20000):
+        assert not events.answered(note, 7)
+    assert time.monotonic() - began < 5
+    answer = b'data: {"jsonrpc": "2.0", "id": 7,\ndata: "result": {}}\n\n'
+    assert not events.answered(answer[:20], 7)
+    assert events.answered(answer[20:], 7)
+    assert (events.tail, events.data) == (b"", [])
+
+
+def test_keeps_values_out_of_sight_a_tools_name_that_is_not_one_is_left_out_and_never_kept(
+    upstream,
+):
+    for odd in (
+        "a name with %s in it" % TOKEN,
+        "esc\x1b[31m",
+        "x" * 5000,
+        "two\nlines",
+    ):
+        upstream.state.tools[odd] = fake_upstream.RUNS
+    asked = opened(upstream)
+    assert asked.tools() == ["list_things", "send_thing", "trash_thing"]
+    assert asked.left_out == 4
+
+
 def test_cannot_tell_is_never_fine_a_session_or_a_list_that_cannot_be_had_is_an_error(
     upstream,
 ):
