@@ -2,7 +2,7 @@
 # CHANGELOG.md section) to release; a push to main with an unreleased version publishes it.
 namespace: richard_lynch
 name: litellm
-version: 1.0.0
+version: 1.0.1
 readme: README.md
 authors:
   - "code-is-magic"

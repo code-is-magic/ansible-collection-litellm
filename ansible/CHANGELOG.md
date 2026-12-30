@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-30
+
+### Changed
+
+- Document installation from a configured Galaxy v3 registry and recovery from a verified
+  GitHub release. The roles and their behaviour are unchanged.
+
 ## [1.0.0] - 2026-12-29
 
 The first release. It is published on GitHub only, not on Ansible Galaxy.
