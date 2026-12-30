@@ -1,0 +1,70 @@
+---
+argument_specs:
+  main:
+    short_description: Prove with the keys themselves what each reaches of the MCP servers that act as a person.
+    description:
+      - Asks a LiteLLM gateway, with each key itself, what the key reaches of each declared MCP
+        server that acts as a person (OAuth authorization code). Every key is judged against
+        every server.
+      - A key that is granted a server must list at least one tool, and none outside the server's
+        allow-list. A key that is not granted it must be refused for lack of access. No key may
+        reach the credential route of any server.
+      - It fails closed. A pair that could not be judged is a failure.
+      - It takes no master key, changes nothing, and runs in full in check mode.
+    options:
+      oauth_mcp_readback_api_url:
+        type: str
+        required: true
+        description:
+          - The address of the gateway, for example C(http://127.0.0.1:4000).
+          - Run the role on the gateway's own host with a loopback address, or use C(https://),
+            so that no key crosses the network in clear.
+      oauth_mcp_readback_keys:
+        type: dict
+        required: true
+        no_log: true
+        description:
+          - The value of every key to judge, by a name of the caller's choosing. The name is what
+            a report calls the key.
+      oauth_mcp_readback_servers:
+        type: list
+        elements: dict
+        required: true
+        description: The servers, and for each the keys that are granted it.
+        options:
+          name:
+            type: str
+            required: true
+            description: The server's name in the gateway.
+          server_id:
+            type: str
+            required: true
+            description:
+              - The server's id in the gateway, as pinned in its C(config.yaml) or as the gateway
+                gave it. Letters, digits, hyphens and underscores.
+          allowed_tools:
+            type: list
+            elements: str
+            required: true
+            description:
+              - The only tools a key may list of the server, without the server's name before
+                them. At least one.
+          keys:
+            type: list
+            elements: str
+            required: true
+            description:
+              - The names of the keys that are granted the server, each a name of an entry of
+                O(oauth_mcp_readback_keys). Every other key given must be refused the server.
+      oauth_mcp_readback_access_denied_texts:
+        type: list
+        elements: str
+        description:
+          - What the gateway says to a key that asks for a server it is not granted. The default
+            is what LiteLLM v1.112.2 says.
+      oauth_mcp_readback_timeout:
+        type: int
+        description: Seconds to wait for each answer of the gateway.
+      oauth_mcp_readback_validate_certs:
+        type: bool
+        description: Whether the gateway's certificate is checked.
