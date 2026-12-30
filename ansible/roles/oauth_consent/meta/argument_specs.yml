@@ -1,0 +1,109 @@
+---
+argument_specs:
+  main:
+    short_description: Get a refresh token from a person's consent, on a loopback redirect with PKCE.
+    description:
+      - Runs the OAuth 2.0 authorization code flow with PKCE and a random C(state) on the
+        controller, for a person at a browser there, and hands the refresh token to the caller in
+        the fact C(oauth_consent_refresh_token), with the granted scopes in
+        C(oauth_consent_granted_scopes).
+      - It refuses, and sets no fact, unless a refresh token came back, every requested scope was
+        granted, the account is the expected one with a verified address and, when servers are
+        given, the scopes cover every tool they serve.
+      - It stores nothing. Keeping the refresh token is the caller's job.
+      - In check mode it listens on nothing, opens nothing and sends nothing, and reports what a
+        run would ask for.
+    options:
+      oauth_consent_client_id:
+        type: str
+        required: true
+        description: The id of the OAuth client.
+      oauth_consent_client_secret:
+        type: str
+        required: true
+        no_log: true
+        description: The secret of the OAuth client. It is sent to the token endpoint only.
+      oauth_consent_authorization_url:
+        type: str
+        required: true
+        description: The provider's authorization endpoint, C(https://).
+      oauth_consent_token_url:
+        type: str
+        required: true
+        description: The provider's token endpoint, C(https://).
+      oauth_consent_userinfo_url:
+        type: str
+        required: true
+        description:
+          - The provider's userinfo endpoint, C(https://). Its answer must hold the account's
+            C(email) and say that it is verified (C(email_verified)).
+      oauth_consent_redirect_uri:
+        type: str
+        required: true
+        description:
+          - The redirect URI that is registered with the OAuth client, exactly as registered.
+            C(http://) on C(127.0.0.1) or C(localhost), with a port and a path, for example
+            C(http://127.0.0.1:8765/callback).
+      oauth_consent_scopes:
+        type: list
+        elements: str
+        required: true
+        description:
+          - The scopes to ask for. Every one must be granted. Include what the provider needs to
+            name the account at userinfo, usually C(openid) and C(email).
+      oauth_consent_expected_account:
+        type: str
+        required: true
+        no_log: true
+        description:
+          - The address of the account that has to give the consent. A consent of another account
+            is refused. Neither address is ever printed.
+      oauth_consent_url_file:
+        type: path
+        required: true
+        description:
+          - Where the address to give consent at is written for as long as the role waits, on the
+            controller. An absolute path of a file that is not there, in a directory that is this
+            user's own with mode C(0700), or that is not there yet.
+      oauth_consent_open_browser:
+        type: bool
+        default: true
+        description:
+          - Whether the address is opened in a browser on the controller. With false it is in
+            O(oauth_consent_url_file) only.
+      oauth_consent_extra_authorization_params:
+        type: dict
+        default: {}
+        description:
+          - The provider's own parameters of the authorization request. It may not set what the
+            request sets itself (C(client_id), C(redirect_uri), C(response_type), C(scope),
+            C(state), C(code_challenge), C(code_challenge_method)).
+      oauth_consent_timeout:
+        type: int
+        default: 300
+        description: Seconds to wait for the person's consent.
+      oauth_consent_http_timeout:
+        type: int
+        default: 30
+        description: Seconds to wait for each answer of the token and userinfo endpoints.
+      oauth_consent_validate_certs:
+        type: bool
+        default: true
+        description: Whether the certificates of the token and userinfo endpoints are checked.
+      oauth_consent_servers:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - The MCP servers the token is for, each with its C(name) and its C(allowed_tools) (the
+            tools the gateway serves; empty or missing means all of them). Any other field of a
+            server is ignored.
+          - With servers given, the scopes asked for, and then the scopes granted, must cover every
+            tool each server serves by O(oauth_consent_tool_scopes).
+      oauth_consent_tool_scopes:
+        type: dict
+        default: {}
+        description:
+          - For each server, by its name, a mapping of each tool's name to the list of scopes it
+            needs. An empty list says the tool needs none. A server without an entry, and an
+            allowed tool without one, is a refusal.

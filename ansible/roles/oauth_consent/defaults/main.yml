@@ -1,0 +1,26 @@
+---
+# The client's id and secret, the three endpoints, the redirect URI, the scopes, the expected
+# account and the file for the consent address have no default: the caller gives each
+# (meta/argument_specs.yml).
+
+# Whether the consent address is opened in a browser on the controller. The address is then an
+# argument of the command that opens it (it holds no secret). With false it is in the file only.
+oauth_consent_open_browser: true
+
+# The provider's own parameters of the authorization request, for example what makes it give a
+# refresh token. The README shows Google's.
+oauth_consent_extra_authorization_params: {}
+
+# Seconds to wait for the person's consent.
+oauth_consent_timeout: 300
+
+# Seconds to wait for each answer of the token and userinfo endpoints.
+oauth_consent_http_timeout: 30
+
+# Whether the certificates of the token and userinfo endpoints are checked.
+oauth_consent_validate_certs: true
+
+# The MCP servers the token is for, each with its name and allowed_tools, and for each server the
+# scopes each of its tools needs. With servers given, the scopes must cover every tool they serve.
+oauth_consent_servers: []
+oauth_consent_tool_scopes: {}

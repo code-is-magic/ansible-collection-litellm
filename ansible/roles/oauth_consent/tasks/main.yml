@@ -1,0 +1,66 @@
+---
+# Everything that holds the client's secret, the code or a token happens in the one module call
+# below, which shows nothing. The module's own failure would be hidden with the rest of what that
+# task says, so it is not let fail there: the two tasks after it say what was asked for and what
+# came back, and stop the play, and they touch no value. The last task hands the refresh token to
+# the caller, hidden too. The module runs on the controller, once, whatever the play's hosts are:
+# the person's browser is there, and one port takes one listener.
+- name: Say what the person at the browser has to do
+  ansible.builtin.debug:
+    msg: >-
+      Consent is asked for now. {{ oauth_consent_open_browser | bool
+      | ternary('A browser tab opens on the provider''s consent page. If none opens, open',
+                'Open') }}
+      the address that is in {{ oauth_consent_url_file }} for as long as this step waits (only you
+      can read the file, and it is removed when the step ends). Sign in as the expected account,
+      grant every scope that is asked for and allow. You have {{ oauth_consent_timeout }} seconds.
+  run_once: true
+  when: not ansible_check_mode
+
+- name: Ask for consent, exchange the code and check the scopes and the account
+  richard_lynch.litellm.oauth_consent:
+    client_id: "{{ oauth_consent_client_id }}"
+    client_secret: "{{ oauth_consent_client_secret }}"
+    authorization_url: "{{ oauth_consent_authorization_url }}"
+    token_url: "{{ oauth_consent_token_url }}"
+    userinfo_url: "{{ oauth_consent_userinfo_url }}"
+    redirect_uri: "{{ oauth_consent_redirect_uri }}"
+    scopes: "{{ oauth_consent_scopes }}"
+    expected_account: "{{ oauth_consent_expected_account }}"
+    url_file: "{{ oauth_consent_url_file }}"
+    open_browser: "{{ oauth_consent_open_browser }}"
+    extra_authorization_params: "{{ oauth_consent_extra_authorization_params }}"
+    timeout: "{{ oauth_consent_timeout }}"
+    http_timeout: "{{ oauth_consent_http_timeout }}"
+    validate_certs: "{{ oauth_consent_validate_certs }}"
+    servers: "{{ oauth_consent_servers }}"
+    tool_scopes: "{{ oauth_consent_tool_scopes }}"
+  register: oauth_consent_asked
+  failed_when: false
+  no_log: true
+  delegate_to: localhost
+  run_once: true
+
+- name: Report what was asked for and what came back
+  ansible.builtin.debug:
+    msg: "{{ oauth_consent_asked.report | default(['The module gave no report.'], true) }}"
+  run_once: true
+
+- name: Stop unless consent was given as asked, or the run only looked
+  ansible.builtin.assert:
+    that:
+      - oauth_consent_asked.failure is defined
+      - oauth_consent_asked.failure | length == 0
+    fail_msg: >-
+      {{ oauth_consent_asked.failure
+         | default(oauth_consent_asked.msg | default('The module gave no result.'), true) }}
+    quiet: true
+  run_once: true
+
+- name: Hand the refresh token and the granted scopes to the caller
+  ansible.builtin.set_fact:
+    oauth_consent_refresh_token: "{{ oauth_consent_asked.refresh_token }}"
+    oauth_consent_granted_scopes: "{{ oauth_consent_asked.granted_scopes }}"
+  no_log: true
+  run_once: true
+  when: oauth_consent_asked.proved | default(false) | bool
