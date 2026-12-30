@@ -259,8 +259,12 @@ registers, and it holds no value: `report` (the lines above), `failure` (empty w
 well), `seeded` (the names of the servers a credential was stored for), `would_seed` (the same
 for a look with `--check`), `seeding_key` (the name of the key the run asked for, never its
 value; empty when it asked for none) and `seeding_key_gone` (true only when this run established
-that the key it asked for is not there; false in a run that asked for none, such as a look, and
-when the gateway refused to make the key, since none was made and none was looked for).
+that the key it asked for is not there; false in a run that asked for none, such as a look).
+
+When the gateway refuses to make the key (HTTP 4xx), none was made. The role sends a delete by the
+key's name all the same, since not every 4xx is the gateway's own, and fails saying that the
+gateway refused. Only a list of keys that shows a key of that name afterwards makes it
+`seeding key not deleted`.
 
 | The failure says | What to do |
 | --- | --- |

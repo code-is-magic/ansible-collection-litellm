@@ -690,11 +690,12 @@ def test_always_deletes_the_key_a_mint_the_gateway_refuses_made_no_key_and_seeds
     result = carried_out(stand_in, kit, oauth_stand_in)
     assert result["problems"] == [
         "the gateway refused to make the seeding key (POST /key/generate: HTTP 403), so none was"
-        " made"
+        " made; a delete by its name was sent all the same"
     ]
-    # The gateway made none, so none is deleted or looked for, and none is said to be gone.
-    assert state.calls == [SERVERS, MINT]
-    assert (result["changed"], result["seeding_key_gone"]) == (False, False)
+    # Not every 4xx is the gateway's own, so the delete by name is sent and the key looked for.
+    assert state.calls == [SERVERS, MINT, DELETE, KEYS]
+    assert state.asked_to_delete == [{"key_aliases": [result["seeding_key"]]}]
+    assert (result["changed"], result["seeding_key_gone"]) == (False, True)
     assert state.stored == {}
 
 
@@ -714,14 +715,47 @@ def test_always_deletes_the_key_a_refused_mint_says_one_thing_whatever_the_list_
     result = carried_out(stand_in, kit, oauth_stand_in)
     assert result["failure"] == (
         "Nothing was seeded: the gateway refused to make the seeding key (POST /key/generate:"
-        " HTTP %d), so none was made." % status
+        " HTTP %d), so none was made; a delete by its name was sent all the same." % status
     )
     said = json.dumps(result)
-    for words in ("may exist", "Delete it", "not deleted"):
+    for words in ("may exist", "exists", "Delete it", "not deleted"):
         assert words not in said
+    # The list ruled nothing out, so nothing is said to be gone.
     assert result["seeding_key_gone"] is False
-    assert state.calls == [SERVERS, MINT]
-    assert (state.minted, state.stored, state.asked_to_delete) == ([], {}, [])
+    assert state.calls == [SERVERS, MINT, DELETE, KEYS]
+    assert state.asked_to_delete == [{"key_aliases": [result["seeding_key"]]}]
+    assert (state.minted, state.stored) == ([], {})
+
+
+def test_always_deletes_the_key_a_mint_answered_4xx_whose_key_is_listed_all_the_same_is_not_deleted(
+    stand_in, kit, oauth_stand_in, monkeypatch
+):
+    # A 4xx that was not the gateway's own word (a 408 of something in front of it): the key was
+    # made. The delete by name is sent, and a list that shows the name is "not deleted".
+    state = stand_in.state
+    state.configure()
+    state.keeps_deleted_keys = True
+    mint = mcp_oauth_seed.Gateway.mint_key
+
+    def made_and_answered_408(self, body):
+        mint(self, body)
+        raise mcp_oauth_seed.GatewayError("POST /key/generate: HTTP 408", 408)
+
+    monkeypatch.setattr(mcp_oauth_seed.Gateway, "mint_key", made_and_answered_408)
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    wrong = not_deleted(result, state)
+    assert "exists: the gateway refused to make it (POST /key/generate: HTTP 408)" in wrong
+    assert "the gateway's list of keys still shows it" in wrong
+    assert state.asked_to_delete == [{"key_aliases": [result["seeding_key"]]}]
+    assert not no_key_is_left(state)
+    # And when the delete by name works, the key the 408 hid is gone and said to be.
+    state.keeps_deleted_keys = False
+    for token in [each for each, row in state.keys.items() if row.get("metadata")]:
+        del state.keys[token]
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert "not deleted" not in result["failure"]
+    assert result["seeding_key_gone"] is True
+    assert no_key_is_left(state)
 
 
 def test_always_deletes_the_key_a_mint_nobody_confirmed_is_deleted_by_its_name_and_looked_for(

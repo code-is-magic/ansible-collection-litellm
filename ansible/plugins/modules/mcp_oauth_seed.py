@@ -236,8 +236,7 @@ seeding_key_gone:
   description:
     - Whether this run established that the seeding key it asked for is not there. True only
       then. False when that could not be established. False also in a run that asked for no key
-      (check mode, or a run that stopped before), where RV(seeding_key) is empty, and when the
-      gateway refused to make the key, since none was made and none was looked for.
+      (check mode, or a run that stopped before), where RV(seeding_key) is empty.
   returned: always
   type: bool
 failure:
@@ -297,6 +296,8 @@ class Ended(BaseException):
 
 
 ENDED = "The run was ended from outside (signal %d) before it was done"
+# What the gateway's list of keys does when it has a key of the seeding key's name.
+SHOWN = "still shows it"
 
 
 def argument_spec():
@@ -540,7 +541,7 @@ class Run:
             # Whatever went wrong reading it: nothing is concluded from a list that was not read.
             return "could not be read"
         if any(row.get("key_alias") == name for row in rows):
-            return "still shows it"
+            return SHOWN
         if value:
             if any(row.get("token") == mcp_plan.key_id(value) for row in rows):
                 return "still shows it, by its id and without its name"
@@ -555,10 +556,10 @@ class Run:
             )
         return None
 
-    def delete_by_name(self, name, said):
+    def delete_by_name(self, name, made, said):
         """The cleanup of a seeding key whose value was never read: the gateway did not say
-        whether it made it, and ``said`` is how. A key that may be there cannot be deleted by
-        value or presented. What is known is its name: a
+        whether it made it (``made`` None), or refused to (False), and ``said`` is how. A key
+        that may be there cannot be deleted by value or presented. What is known is its name: a
         delete by that name is sent, and the gateway's list of keys is read for the name. None
         when the list shows no such key, or the failure. It raises nothing."""
         try:
@@ -574,6 +575,26 @@ class Run:
                 self.lifetime,
                 "could not be seen to be gone (%s)" % type(error).__name__,
             )
+        if made is False:
+            # A refusal says that none was made, and the delete was sent all the same. So a list
+            # that cannot rule the name out (a key without a name in it, a list nobody could
+            # read) is no reason to say that a key may exist. A list that shows a key of this
+            # name is: then the refusal was not what it said.
+            sent = (
+                "the gateway refused to make it (%s); a delete by its name was sent all the same"
+                " and answered %s" % (said, deleted)
+            )
+            if listed == SHOWN:
+                return mcp_oauth.not_deleted(
+                    name,
+                    self.lifetime,
+                    "exists: %s, and the gateway's list of keys %s" % (sent, listed),
+                )
+            if listed is None:
+                self.result["seeding_key_gone"] = True
+                sent += ", and the gateway's list of keys shows no key of that name"
+            self.result["report"].append("seeding key %s: %s" % (name, sent))
+            return None
         how = (
             "the gateway did not confirm making it (%s), so its value was never read and it could"
             " not be presented to prove it refused; a delete by its name answered %s"
@@ -714,9 +735,10 @@ class Run:
         From before the request that makes the key is sent, a signal to end the run raises
         nothing and is only recorded (``holding``). Everything from that request on is under one
         guard, whose cleanup deletes the key by its value when that was read and by its name
-        otherwise, and judges whether it is gone, whatever happened in between. The one case
-        with nothing to clean up is a mint the gateway refused outright (HTTP 4xx): it made no
-        key then, so none is deleted, looked for or said to be gone."""
+        otherwise, and judges whether it is gone, whatever happened in between. That goes for a
+        mint that was answered HTTP 4xx too: a refusal is taken to mean that no key was made, but
+        not every 4xx is the gateway's own (a 408, an answer of something in front of it), so the
+        delete by name is sent all the same."""
         name = mcp_oauth.alias(
             time.strftime("%Y%m%dT%H%M%S", time.gmtime()), secrets.token_hex(4)
         )
@@ -758,8 +780,8 @@ class Run:
             try:
                 if value is not None:
                     left = self.delete(name, value)
-                elif made is not False:
-                    left = self.delete_by_name(name, said)
+                else:
+                    left = self.delete_by_name(name, made, said)
             except Exception as error:  # pylint: disable=broad-exception-caught
                 left = mcp_oauth.not_deleted(
                     name,
@@ -781,17 +803,18 @@ class Run:
                     "the seeding key %s is not established gone" % name
                     if left
                     else (
-                        "the gateway had refused to make the seeding key, so there is none"
+                        "the gateway had refused to make the seeding key"
                         if made is False
                         else "the seeding key %s was looked for and is gone" % name
                     ),
                 )
             )
-        if value is None and made is False:
+        if value is None and made is False and not left:
             problems.append(
-                "the gateway refused to make the seeding key (%s), so none was made" % said
+                "the gateway refused to make the seeding key (%s), so none was made; a delete by"
+                " its name was sent all the same" % said
             )
-        elif value is None and not left:
+        elif value is None and made is None and not left:
             problems.append(
                 "the gateway did not confirm making the seeding key %s (%s); no key of that name"
                 " is listed now" % (name, said)
