@@ -22,7 +22,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import math
 import re
 import secrets
 import urllib.error
@@ -33,6 +32,10 @@ from ansible.module_utils.urls import open_url
 # An answer longer than this is cut: a token answer is far shorter.
 LIMIT = 1024 * 1024
 OK = 200
+# The longest a token answer may say an access token lasts, in seconds (some thirty years). A
+# number beyond it is not a time, like one below nothing: it is read as "not said" and never
+# handed on, so that no caller is given a number of any size an answer cared to send.
+LONGEST = 10**9
 # The hosts an http:// address may name: what never leaves this machine.
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 # The hosts a redirect URI may name: where the listener for it is (127.0.0.1) and its name.
@@ -235,11 +238,13 @@ def _granted(step, token_url, form, timeout, validate_certs):
     if not isinstance(access, str) or not access:
         raise OAuthError("%s: the answer holds no access token" % step, status)
     lasts = answer.get("expires_in")
+    # Comparisons only, which no value JSON can carry makes raise: a whole number of any size
+    # (math.isfinite and float() raise OverflowError on one beyond a float), 1e999 and Infinity
+    # (above LONGEST) and NaN (in no range at all).
     if (
         isinstance(lasts, bool)
         or not isinstance(lasts, (int, float))
-        or not math.isfinite(lasts)  # 1e999, Infinity, NaN: JSON as Python reads it
-        or lasts < 0
+        or not 0 <= lasts <= LONGEST
     ):
         lasts = 0  # not said, or not a time: nothing is known of how long it lasts
     scope = answer.get("scope")

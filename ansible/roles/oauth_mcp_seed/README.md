@@ -259,7 +259,8 @@ registers, and it holds no value: `report` (the lines above), `failure` (empty w
 well), `seeded` (the names of the servers a credential was stored for), `would_seed` (the same
 for a look with `--check`), `seeding_key` (the name of the key the run asked for, never its
 value; empty when it asked for none) and `seeding_key_gone` (true only when this run established
-that the key it asked for is not there; false in a run that asked for none, such as a look).
+that the key it asked for is not there; false in a run that asked for none, such as a look, and
+when the gateway refused to make the key, since none was made and none was looked for).
 
 | The failure says | What to do |
 | --- | --- |

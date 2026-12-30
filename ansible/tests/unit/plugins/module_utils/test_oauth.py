@@ -577,6 +577,12 @@ def test_exchange_an_answer_that_is_not_a_token_answer_is_an_error_without_its_t
         "Infinity",
         "-Infinity",
         "NaN",
+        # F12 of review round 3: a whole number beyond a float made math.isfinite raise.
+        "1" + "0" * 400,
+        "-1" + "0" * 400,
+        "1000000001",
+        "[3600]",
+        '{"seconds": 3600}',
     ],
 )
 def test_redeem_a_time_that_is_not_one_is_nothing_known_and_not_an_error(
@@ -586,6 +592,21 @@ def test_redeem_a_time_that_is_not_one_is_nothing_known_and_not_an_error(
     monkeypatch.setattr(oauth, "_ask", lambda *args, **kwargs: (200, text))
     assert (
         oauth.redeem("https://auth.example.com/token", "c", "s", "r")["expires_in"] == 0
+    )
+    # The same answer to a code: one place reads both.
+    exchanged = oauth.exchange(
+        "https://auth.example.com/token", "c", "s", "code", "verifier", "r"
+    )
+    assert exchanged["expires_in"] == 0
+
+
+@pytest.mark.parametrize(("lasts", "read"), [("3599", 3599), ("0", 0), ("59.9", 59)])
+def test_redeem_a_time_that_is_one_is_kept_as_whole_seconds(monkeypatch, lasts, read):
+    text = '{"access_token": "made-up-token", "expires_in": %s}' % lasts
+    monkeypatch.setattr(oauth, "_ask", lambda *args, **kwargs: (200, text))
+    assert (
+        oauth.redeem("https://auth.example.com/token", "c", "s", "r")["expires_in"]
+        == read
     )
 
 

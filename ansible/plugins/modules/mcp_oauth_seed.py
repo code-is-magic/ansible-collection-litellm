@@ -235,8 +235,9 @@ seeding_key:
 seeding_key_gone:
   description:
     - Whether this run established that the seeding key it asked for is not there. True only
-      then. False when that could not be established, and also in a run that asked for no key
-      (check mode, or a run that stopped before): RV(seeding_key) is empty then.
+      then. False when that could not be established. False also in a run that asked for no key
+      (check mode, or a run that stopped before), where RV(seeding_key) is empty, and when the
+      gateway refused to make the key, since none was made and none was looked for.
   returned: always
   type: bool
 failure:
@@ -554,10 +555,10 @@ class Run:
             )
         return None
 
-    def delete_by_name(self, name, made, said):
-        """The cleanup of a seeding key whose value was never read: the gateway refused to make
-        it (``made`` False), or did not say whether it made it (None). ``said`` is how. A key
-        that may be there cannot be deleted by value or presented. What is known is its name: a
+    def delete_by_name(self, name, said):
+        """The cleanup of a seeding key whose value was never read: the gateway did not say
+        whether it made it, and ``said`` is how. A key that may be there cannot be deleted by
+        value or presented. What is known is its name: a
         delete by that name is sent, and the gateway's list of keys is read for the name. None
         when the list shows no such key, or the failure. It raises nothing."""
         try:
@@ -574,12 +575,10 @@ class Run:
                 "could not be seen to be gone (%s)" % type(error).__name__,
             )
         how = (
-            "the gateway refused to make it (%s)" % said
-            if made is False
-            else "the gateway did not confirm making it (%s), so its value was never read and it"
-            " could not be presented to prove it refused" % said
+            "the gateway did not confirm making it (%s), so its value was never read and it could"
+            " not be presented to prove it refused; a delete by its name answered %s"
+            % (said, deleted)
         )
-        how += "; a delete by its name answered %s" % deleted
         if listed is None:
             self.result["seeding_key_gone"] = True
             self.result["report"].append(
@@ -715,7 +714,9 @@ class Run:
         From before the request that makes the key is sent, a signal to end the run raises
         nothing and is only recorded (``holding``). Everything from that request on is under one
         guard, whose cleanup deletes the key by its value when that was read and by its name
-        otherwise, and judges whether it is gone, whatever happened in between."""
+        otherwise, and judges whether it is gone, whatever happened in between. The one case
+        with nothing to clean up is a mint the gateway refused outright (HTTP 4xx): it made no
+        key then, so none is deleted, looked for or said to be gone."""
         name = mcp_oauth.alias(
             time.strftime("%Y%m%dT%H%M%S", time.gmtime()), secrets.token_hex(4)
         )
@@ -757,8 +758,8 @@ class Run:
             try:
                 if value is not None:
                     left = self.delete(name, value)
-                else:
-                    left = self.delete_by_name(name, made, said)
+                elif made is not False:
+                    left = self.delete_by_name(name, said)
             except Exception as error:  # pylint: disable=broad-exception-caught
                 left = mcp_oauth.not_deleted(
                     name,
@@ -779,7 +780,11 @@ class Run:
                     ENDED % self.interrupted,
                     "the seeding key %s is not established gone" % name
                     if left
-                    else "the seeding key %s was looked for and is gone" % name,
+                    else (
+                        "the gateway had refused to make the seeding key, so there is none"
+                        if made is False
+                        else "the seeding key %s was looked for and is gone" % name
+                    ),
                 )
             )
         if value is None and made is False:

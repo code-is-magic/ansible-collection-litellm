@@ -692,11 +692,36 @@ def test_always_deletes_the_key_a_mint_the_gateway_refuses_made_no_key_and_seeds
         "the gateway refused to make the seeding key (POST /key/generate: HTTP 403), so none was"
         " made"
     ]
-    # Gone is said only of a key that was looked for: also after a refusal, by its name.
-    assert state.calls == [SERVERS, MINT, DELETE, KEYS]
-    assert state.asked_to_delete == [{"key_aliases": [result["seeding_key"]]}]
-    assert (result["changed"], result["seeding_key_gone"]) == (False, True)
+    # The gateway made none, so none is deleted or looked for, and none is said to be gone.
+    assert state.calls == [SERVERS, MINT]
+    assert (result["changed"], result["seeding_key_gone"]) == (False, False)
     assert state.stored == {}
+
+
+@pytest.mark.parametrize("the_list", ["has a key without a name", "cannot be read"])
+@pytest.mark.parametrize("status", [400, 403, 429])
+def test_always_deletes_the_key_a_refused_mint_says_one_thing_whatever_the_list_of_keys_is_like(
+    stand_in, kit, oauth_stand_in, the_list, status
+):
+    # F13 of review round 3: "none was made" came joined to "may exist ... Delete it".
+    state = stand_in.state
+    state.configure()
+    state.fails[MINT] = [status]
+    if the_list == "cannot be read":
+        state.fails[KEYS] = [500]
+    else:
+        state.hides.add("key names")
+    result = carried_out(stand_in, kit, oauth_stand_in)
+    assert result["failure"] == (
+        "Nothing was seeded: the gateway refused to make the seeding key (POST /key/generate:"
+        " HTTP %d), so none was made." % status
+    )
+    said = json.dumps(result)
+    for words in ("may exist", "Delete it", "not deleted"):
+        assert words not in said
+    assert result["seeding_key_gone"] is False
+    assert state.calls == [SERVERS, MINT]
+    assert (state.minted, state.stored, state.asked_to_delete) == ([], {}, [])
 
 
 def test_always_deletes_the_key_a_mint_nobody_confirmed_is_deleted_by_its_name_and_looked_for(
