@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: "code-is-magic"
+  description: Call named tools of an upstream MCP server directly and report how each is refused.
+  license: GPL-3.0-or-later
+  min_ansible_version: "2.19"
+  platforms:
+    - name: Debian
+      versions:
+        - all
+  galaxy_tags: [litellm, mcp, oauth]
+dependencies: []

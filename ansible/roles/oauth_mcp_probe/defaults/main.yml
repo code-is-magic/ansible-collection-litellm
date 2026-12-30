@@ -1,0 +1,14 @@
+---
+# The credential and the calls have no default: the caller gives each (meta/argument_specs.yml).
+
+# How the client presents itself when it calls: `none` declares no capability, and an upstream that
+# needs a confirmation answers it with a JSON-RPC error. `declared` declares form elicitation under
+# MCP protocol 2026-07-28, and such an upstream answers with a result that asks for input. Neither
+# ever answers what is asked.
+oauth_mcp_probe_elicitation: none
+
+# Seconds to wait for each answer.
+oauth_mcp_probe_timeout: 30
+
+# Whether the certificates of the addresses are checked.
+oauth_mcp_probe_validate_certs: true
