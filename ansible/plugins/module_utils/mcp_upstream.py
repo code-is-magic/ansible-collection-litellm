@@ -56,7 +56,8 @@ HIDDEN = "[hidden]"
 CUT = 120
 # A piece of a credential at least this long is hidden too: an upstream may quote a part of one.
 SHORTEST = 8
-BEARER = re.compile(r"(?i)\bbearer\s+\S+")
+# What follows the word Bearer, unless it is already hidden: a text can be cleaned twice.
+BEARER = re.compile(r"(?i)\bbearer\s+(?!\[hidden\])\S+")
 
 AS_EXPECTED = "as expected"
 REPORTED = "reported"

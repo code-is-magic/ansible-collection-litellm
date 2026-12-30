@@ -55,6 +55,8 @@ class State:
 
     def __init__(self):
         self.bearer = TOKEN
+        # Other tokens it takes: a test gives it the tokens of its stand-in OAuth server.
+        self.accepts = ()
         self.tools = {
             "send_thing": CONFIRM,
             "trash_thing": CONFIRM,
@@ -234,7 +236,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 {"error": "over there"},
                 headers={"Location": state.redirects[method]},
             )
-        if self.headers.get("Authorization", "") != "Bearer %s" % state.bearer:
+        sent = self.headers.get("Authorization", "")
+        if sent != "Bearer %s" % state.bearer and (
+            not sent.startswith("Bearer ")
+            or sent[len("Bearer ") :] not in state.accepts
+        ):
             return self.say(401, {"error": "not a token of mine: %s" % self.quoted()})
         if method == "initialize":
             session = "made-up-session-%04d-0000000000" % len(state.sessions)

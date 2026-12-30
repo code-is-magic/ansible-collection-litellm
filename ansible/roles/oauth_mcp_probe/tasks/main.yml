@@ -1,0 +1,30 @@
+---
+# Everything that reads the credential happens in the one module call below, which shows nothing.
+# The module's own failure would be hidden with the rest of what that task says, so it is not let
+# fail there: the two tasks after it say what was answered and stop the play, and they touch no value.
+- name: Redeem the token, list each upstream's tools and send each call once
+  richard_lynch.litellm.mcp_upstream_probe:
+    credential: "{{ oauth_mcp_probe_credential }}"
+    calls: "{{ oauth_mcp_probe_calls }}"
+    elicitation: "{{ oauth_mcp_probe_elicitation }}"
+    timeout: "{{ oauth_mcp_probe_timeout }}"
+    validate_certs: "{{ oauth_mcp_probe_validate_certs }}"
+  register: oauth_mcp_probe_probed
+  failed_when: false
+  no_log: true
+
+- name: Report what each upstream lists and what each call was answered
+  ansible.builtin.debug:
+    msg: >-
+      {{ oauth_mcp_probe_probed.report
+         | default(['The module gave no report: nothing about a call was proved.'], true) }}
+
+- name: Stop unless every call was answered as expected
+  ansible.builtin.assert:
+    that:
+      - oauth_mcp_probe_probed.failure is defined
+      - oauth_mcp_probe_probed.failure | length == 0
+    fail_msg: >-
+      {{ oauth_mcp_probe_probed.failure
+         | default(oauth_mcp_probe_probed.msg | default('The module gave no result.'), true) }}
+    quiet: true
