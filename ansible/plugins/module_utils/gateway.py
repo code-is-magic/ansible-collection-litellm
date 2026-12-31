@@ -380,8 +380,9 @@ class Gateway:
 
     def _asked_with(self, key, method, path, body=None):
         """The gateway's answer to ``key``: its ``status`` (None when there was none), the ``kind``
-        of error it names and what it ``said`` of it (None and nothing when it names none). What it
-        said is to be judged and never repeated: it can hold what it was asked with."""
+        of error it names (None when it names none) and what it ``said`` of it, in an ``error`` or as
+        the bare ``detail`` some refusals are. What it said is to be judged and never repeated: it
+        can hold what it was asked with."""
         try:
             status, text = self._ask(
                 method, path, {"Authorization": "Bearer %s" % key}, body
@@ -389,8 +390,11 @@ class Gateway:
         except GatewayError:
             return {"status": None, "kind": None, "said": ""}
         try:
-            error = json.loads(text)["error"]
-            kind, said = error["type"], str(error["message"])
+            answer = json.loads(text)
+            if "detail" in answer:
+                kind, said = None, str(answer["detail"])
+            else:
+                kind, said = answer["error"]["type"], str(answer["error"]["message"])
         except (*UNREADABLE, LookupError, TypeError):
             kind, said = None, ""
         return {"status": status, "kind": kind, "said": said}

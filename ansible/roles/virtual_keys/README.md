@@ -169,10 +169,14 @@ a server, its README says what to do
 
 ## What is not verified against a real gateway
 
-The requests and the answers were read from LiteLLM v1.112.2's source and the role is tested against
-a stand-in (`tests/unit/conftest.py`), never a real gateway. A gateway with
-`disable_custom_api_keys` refuses every value a caller brings, so this role cannot add a key there.
-A rotation there deletes the old key and then fails.
+The role was tried once, by hand, against a throwaway LiteLLM v1.112.2 with made-up models: adding,
+changing, rotating and removing keys, and the proof. Its tests run against a stand-in
+(`tests/unit/conftest.py`), so another version of LiteLLM, or one with several workers, is not
+covered.
+
+Read from the source and not tried: a gateway with `disable_custom_api_keys` refuses every value a
+caller brings, so this role cannot add a key there. A rotation there deletes the old key and then
+fails.
 
 ## Values stay out of sight
 

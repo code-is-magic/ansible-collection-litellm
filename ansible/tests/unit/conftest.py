@@ -46,8 +46,9 @@ this collection depends on it:
   model is there, and refuses any other with 403 and ``key_model_access_denied``. A key without a
   list of models may call every one, and so may one with a ``config``. The models of its access
   groups and the model aliases of its team come on top of its list. ``GET /budget/list`` is for
-  admins: a key gets 401, or 403 when its ``allowed_routes`` leave the route out, each in the real
-  one's words. A blocked or expired key gets 401 everywhere.
+  admins: a key gets 401. A route that a key's ``allowed_routes`` leave out is refused with 403 and
+  a bare ``detail``. Both are in the words and the shape a real v1.112.2 gave. A blocked, expired or
+  unknown key gets 401 everywhere.
 - A server can be there "only in config": in the list under an id someone pinned, never added
   through the API (``State.configure``).
 
@@ -886,7 +887,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self.said(401, {"error": {"type": "auth_error", "message": value}})
         routes = set(row.get("allowed_routes") or [])
         if routes and not routes & MODEL_ROUTES:
-            return self.said(403, {"error": {"type": "auth_error", "message": value}})
+            return self.left_out(routes)
         models = row.get("models") or []
         team = self.state.teams.get(row["team_id"]) or {}
         more = self.state.lets_call | set(team.get("model_aliases") or {})
@@ -911,14 +912,21 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self.said(200, [])
         if self.state.says_to_admin:
             return self.said(*self.state.says_to_admin)
-        status, words = 401, "Authentication Error, Invalid proxy server token passed"
         if row is not None and row.get("allowed_routes"):
-            status, words = 403, "Virtual key is not allowed to call this route."
-        elif row is not None:
-            words = "Authentication Error, Only proxy admin can be used to generate, delete"
-        return self.said(
-            status, {"error": {"type": "auth_error", "message": "%s %s" % (words, value)}}
+            return self.left_out(row["allowed_routes"])
+        words = "Invalid API key provided."
+        if row is not None:
+            words = "Only proxy admin can be used to generate, delete, update info for %s" % value
+        error = {"type": "auth_error", "message": "Authentication Error, %s" % words}
+        return self.said(401, {"error": error})
+
+    def left_out(self, routes):
+        """The refusal of a route that a key's own list of routes leaves out."""
+        words = (
+            "Virtual key is not allowed to call this route. Only allowed to call routes: %s."
+            % sorted(routes)
         )
+        return self.said(403, {"detail": words})
 
     def delete_keys(self, body):
         state = self.state

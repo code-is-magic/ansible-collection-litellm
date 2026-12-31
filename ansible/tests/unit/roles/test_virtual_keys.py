@@ -197,7 +197,7 @@ def test_the_roles_arguments_are_the_modules():
         "no model is called and nothing is billed",
         "The limits are read back, not run into",
         "deletes the key and adds it again",
-        "never a real gateway",
+        "was tried once, by hand, against a throwaway LiteLLM v1.112.2",
     ],
 )
 def test_the_readme_says_what_the_role_establishes_and_what_it_does_not(said):

@@ -449,7 +449,18 @@ def test_proof_fails_when_the_key_reaches_an_admin_route(stand_in, kit):
         (401, ""),
         (401, "<html>Sign in</html>"),
         (401, {"error": {"type": "auth_error", "message": "Authentication Error"}}),
+        # What a real v1.112.2 says to a blocked key.
+        (
+            401,
+            {
+                "error": {
+                    "type": "auth_error",
+                    "message": "Authentication Error, Key is blocked. Update via `/key/unblock`",
+                }
+            },
+        ),
         (403, {"error": {"type": "key_model_access_denied", "message": "no"}}),
+        (403, {"detail": "Forbidden"}),
         (500, {"error": {"type": "auth_error", "message": "Only proxy admin can be"}}),
     ],
 )

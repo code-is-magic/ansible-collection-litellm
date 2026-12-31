@@ -59,13 +59,12 @@ BESIDE = (
 OK = 200
 FORBIDDEN = 403
 MODEL_DENIED = "key_model_access_denied"
-# How the gateway says that a key may not ask an admin's route (``route_checks.py``): to a key with
-# no list of routes, and to one whose list leaves the route out. The kind of error is the same for
-# a key that is blocked or not known, so the words decide.
-AUTH_ERROR = "auth_error"
+# How the gateway says that a key may not ask an admin's route: to a key with no list of routes, and
+# to one whose list leaves the route out. For each status the kind of error, which the second does
+# not have, and the words. The words decide: a blocked key gets the first status and kind too.
 ADMIN_DENIED = {
-    401: "Only proxy admin can be used to",
-    FORBIDDEN: "Virtual key is not allowed to call this route",
+    401: ("auth_error", "Only proxy admin can be used to"),
+    FORBIDDEN: (None, "Virtual key is not allowed to call this route"),
 }
 
 
@@ -388,8 +387,8 @@ def judge_refused(alias, model, reply):
 
 
 def judge_admin(alias, reply):
-    words = ADMIN_DENIED.get(reply["status"])
-    if words and reply["kind"] == AUTH_ERROR and words in reply["said"]:
+    kind, words = ADMIN_DENIED.get(reply["status"], (None, None))
+    if words and reply["kind"] == kind and words in reply["said"]:
         return True, "key %s is refused an admin route (%s)" % (alias, _how(reply))
     if reply["status"] == OK:
         return False, "key %s reaches an admin route" % alias
