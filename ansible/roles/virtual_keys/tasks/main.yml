@@ -1,0 +1,30 @@
+---
+# Everything that reads a key happens in the one module call below, which shows nothing. The
+# module's own failure would be hidden with the rest of what that task says, so it is not let fail
+# there: the two tasks after it say what was found and stop the play, and they touch no value.
+- name: Look at the gateway, make each key what it is declared to be, and prove it
+  richard_lynch.litellm.virtual_keys:
+    api_url: "{{ virtual_keys_api_url }}"
+    master_key: "{{ virtual_keys_master_key }}"
+    keys: "{{ virtual_keys_keys }}"
+    values: "{{ virtual_keys_values }}"
+    rotate: "{{ virtual_keys_rotate }}"
+    timeout: "{{ virtual_keys_timeout }}"
+    validate_certs: "{{ virtual_keys_validate_certs }}"
+  register: virtual_keys_result
+  failed_when: false
+  no_log: true
+
+- name: Report what the gateway holds, what was changed and what each key was let do
+  ansible.builtin.debug:
+    msg: "{{ virtual_keys_result.report | default(['The module gave no report.'], true) }}"
+
+- name: Stop unless every key is as declared and proved, or an apply would make it so
+  ansible.builtin.assert:
+    that:
+      - virtual_keys_result.failure is defined
+      - virtual_keys_result.failure | length == 0
+    fail_msg: >-
+      {{ virtual_keys_result.failure
+         | default(virtual_keys_result.msg | default('The module gave no result.'), true) }}
+    quiet: true

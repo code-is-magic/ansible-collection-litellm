@@ -3,7 +3,9 @@
 # richard_lynch.litellm
 
 Roles for a [LiteLLM](https://docs.litellm.ai/) gateway that other tooling installs and runs: they
-declare what the gateway serves, and never change or remove what is already there.
+declare what the gateway serves and which keys may use it. The roles for MCP servers never change or
+remove what is already there; `virtual_keys` changes and removes the keys its declaration names, and
+no other.
 
 ## Install a release
 
@@ -11,7 +13,7 @@ Pin `richard_lynch.litellm` in your own requirements. With a configured Galaxy v
 server named `private`, install the release through its group endpoint.
 
 ```sh
-ansible-galaxy collection install richard_lynch.litellm:1.1.0 --server private -p ./collections
+ansible-galaxy collection install richard_lynch.litellm:1.2.0 --server private -p ./collections
 ```
 
 A public Galaxy import can finish later than the internal release. Check the
@@ -20,9 +22,9 @@ use the original archive from [GitHub Releases](https://github.com/code-is-magic
 in an empty directory. Stop on any checksum mismatch.
 
 ```sh
-gh release download v1.1.0 --repo code-is-magic/ansible-collection-litellm --pattern '*.tar.gz' --pattern SHA256SUMS
+gh release download v1.2.0 --repo code-is-magic/ansible-collection-litellm --pattern '*.tar.gz' --pattern SHA256SUMS
 sha256sum --check --strict SHA256SUMS
-ansible-galaxy collection install ./richard_lynch-litellm-1.1.0.tar.gz -p ./collections --offline
+ansible-galaxy collection install ./richard_lynch-litellm-1.2.0.tar.gz -p ./collections --offline
 ```
 
 Keep the registry token in your approved credential store. Never put it in the
@@ -43,8 +45,16 @@ LiteLLM administrator credentials.
 | module | `mcp_oauth_readback` | What the role calls. `ansible-doc richard_lynch.litellm.mcp_oauth_readback` |
 | role | [`oauth_mcp_probe`](roles/oauth_mcp_probe/README.md) | Calls named tools on the upstream MCP server itself, past the gateway, and reports the JSON-RPC error's code of each answer, so a call refused for want of a person's confirmation (`-32021`) is told apart from every other HTTP 400. The calls are real: it is for proving refusals. It never answers a request for confirmation. With `--check` it sends no call. |
 | module | `mcp_upstream_probe` | What the role calls. `ansible-doc richard_lynch.litellm.mcp_upstream_probe` |
+| role | [`virtual_keys`](roles/virtual_keys/README.md) | Declares virtual keys: each with the models it may call, and a budget, rate limits, an expiry and routes when you name them. The caller brings each value from its own secret store. A key is found by its alias, changed only in a declared field, and removed when declared absent. It refuses, with nothing written, an alias that is there with another value and a key without a list of models. After an apply it proves with the key itself that each declared model is let through, and that a model it is not declared and an admin route are refused. It does not call a model or run into a limit. With `--check` it writes nothing. |
+| module | `virtual_keys` | What the role calls. `ansible-doc richard_lynch.litellm.virtual_keys` |
 
 Installing or configuring LiteLLM itself is not part of this collection.
+
+What a role is given, a master key or a key's value included, reaches the host as the arguments of
+its module, as with any Ansible module. With Ansible's default transport they are in a temporary
+file there while the task runs;
+[pipelining](https://docs.ansible.com/ansible/latest/reference_appendices/config.html#ansible-pipelining)
+avoids it.
 
 ## MCP servers that act as a person
 

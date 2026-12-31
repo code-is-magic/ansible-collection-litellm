@@ -1,0 +1,111 @@
+---
+argument_specs:
+  main:
+    short_description: Declare the virtual keys of a LiteLLM gateway with their models and limits.
+    description:
+      - Makes each declared virtual key exist in a LiteLLM gateway with its models and limits, or
+        removes it, and proves with the key itself what it is let do. A key is found by its alias.
+      - It establishes that each key is there with the caller's value, holds what is declared, is
+        let through for each declared model, is refused a made-up model and each of
+        C(refused_models), and is refused one admin route.
+      - It does not establish that a model answers, that a limit is enforced, or that the key is
+        refused every model it is not declared. What a key holds beside the declaration is shown
+        and left alone. A key that can get other models from an access group, a team or a
+        C(config) of its own is refused.
+      - It never makes up, prints, returns or stores the value of a key.
+      - In check mode it sends no request that writes, reports what an apply would change, and
+        proves nothing.
+    options:
+      virtual_keys_api_url:
+        type: str
+        required: true
+        description:
+          - The address of the gateway, for example C(http://127.0.0.1:4000).
+          - It must be C(https://), or C(http://) on a loopback host. A key is never sent over the
+            network in clear.
+      virtual_keys_master_key:
+        type: str
+        required: true
+        no_log: true
+        description: The gateway's master key, or the key of a proxy admin.
+      virtual_keys_keys:
+        type: list
+        elements: dict
+        required: true
+        description: The virtual keys.
+        options:
+          alias:
+            type: str
+            required: true
+            description: The key's name in the gateway. Letters, digits, dots, hyphens, underscores.
+          state:
+            type: str
+            choices: [present, absent]
+            default: present
+            description:
+              - With C(absent) the key with this alias is removed, whatever its value. The other
+                fields are not read.
+          models:
+            type: list
+            elements: str
+            description:
+              - The models the key may call, as the gateway names them. A present key needs this or
+                C(all_models). An empty list is refused, because the gateway reads it as every
+                model.
+          all_models:
+            type: bool
+            default: false
+            description: Whether the key may call every model of the gateway.
+          refused_models:
+            type: list
+            elements: str
+            default: []
+            description:
+              - Models the proof must see refused, beside a made-up name that is always asked.
+          max_budget:
+            type: float
+            description: What the key may spend, in US dollars.
+          budget_duration:
+            type: str
+            description:
+              - After how long the budget starts again, such as C(30d) or C(1mo). Without it the
+                budget is for the key's whole life.
+          tpm_limit:
+            type: int
+            description: The most tokens a minute.
+          rpm_limit:
+            type: int
+            description: The most requests a minute.
+          max_parallel_requests:
+            type: int
+            description: The most requests at one time.
+          expires:
+            type: str
+            description:
+              - When the key stops working, as a moment with a time zone, such as
+                C(2030-01-31T00:00:00Z).
+          allowed_routes:
+            type: list
+            elements: str
+            description:
+              - The groups of routes, or the routes, the key may ask, such as C(llm_api_routes). It
+                must let the key ask C(/utils/token_counter), which the proof asks.
+      virtual_keys_values:
+        type: dict
+        required: true
+        no_log: true
+        description:
+          - The value of each present key, by its alias, from the caller's own secret store. Each
+            begins C(sk-). An empty mapping when every key is declared absent.
+      virtual_keys_rotate:
+        type: list
+        elements: str
+        description:
+          - The aliases whose value this run replaces by the one given. The key is deleted and
+            added again. Give it for one run.
+      virtual_keys_timeout:
+        type: int
+        description: Seconds to wait for each answer of the gateway.
+      virtual_keys_validate_certs:
+        type: bool
+        description: Whether the gateway's certificate is checked.

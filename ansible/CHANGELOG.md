@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-31
+
+### Added
+
+- `virtual_keys`: a role that declares virtual keys of a gateway with their models and limits
+  (https://github.com/code-is-magic/ansible-collection-litellm/issues/16). The caller brings the
+  value of each key from its own secret store, and a key is found again by its alias.
+  - It adds a key, changes one only in a declared field (models, budget, rate limits, expiry,
+    routes), and removes one that is declared absent. Keys it is not told of are never touched.
+  - It refuses, with nothing written, an alias that is there with another value, a value that is
+    there under another alias, a blocked key, a key that can get models that are not declared from
+    an access group, a team or a `config` of its own, and a key without a list of models: a key for
+    every model is declared with `all_models`.
+  - A new value is a rotation, asked for by alias in `virtual_keys_rotate`. The key is deleted and
+    added again, since LiteLLM regenerates a key only with an Enterprise licence.
+  - It reads each key back, and proves with the key itself that each declared model is let through,
+    and that a model it is not declared and an admin route are refused. No model is called.
+  - `--check` sends no request that writes and says what an apply would change.
+  - The task that is given the values is `no_log`, and no report, error or result holds a value or
+    the id of a key.
+- The module utility `gateway` can change a key and ask, with a key, for a count of tokens and for
+  a list only an admin may read. The other roles send what they sent before.
+
 ## [1.1.0] - 2026-12-30
 
 Roles for MCP servers that act as a person (OAuth authorization code, such as a mail or a calendar
