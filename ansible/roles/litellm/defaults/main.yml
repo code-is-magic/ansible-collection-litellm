@@ -1,6 +1,6 @@
 ---
 # Generic defaults only. Every value here is right for ANY caller on ANY machine -- no
-# hostnames, no site addresses, no credentials. defaults/SKIP: this file is maintained by hand
+# hostnames, no site addresses, no credentials. This file is maintained by hand
 # (the argspec declares the options without defaults).
 #
 # The four secrets and the Ollama api_base have NO default on purpose: they are either

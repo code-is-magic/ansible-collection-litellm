@@ -127,7 +127,12 @@
       always:
         - name: Stop the fake gateways
           ansible.builtin.command:
-            argv: [kill, "{{ item.stdout }}"]
+            # Python, not `kill`: a slim image has no such program.
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - -c
+              - "import os, signal, sys; os.kill(int(sys.argv[1]), signal.SIGTERM)"
+              - "{{ item.stdout }}"
           loop: "{{ litellm__gateways.results }}"
           loop_control: {label: "{{ item.item.name }}"}
           changed_when: true

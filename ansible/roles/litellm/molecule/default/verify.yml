@@ -215,7 +215,7 @@
           - litellm__def.litellm_params.model == 'anthropic/example-model-large'
           - litellm__def.litellm_params.api_key == 'os.environ/ANTHROPIC_API_KEY'
           - litellm__fb.litellm_params.api_key == 'os.environ/OPENAI_API_KEY'
-          - "_fbs == [{'gw-default': ['gw-fallback']}]"
+          - "litellm__fbs == [{'gw-default': ['gw-fallback']}]"
         quiet: true
 
     - name: "The TypeSafe wildcard and a decision alias render with their key, model_info and headers"
@@ -236,7 +236,7 @@
           - litellm__dec.model_info.supports_box_questions
           - litellm__dec.model_info.mode == 'evaluation'
           - "'model_info' not in litellm__dec.litellm_params"
-          - "_dec.litellm_params.extra_headers == {'TypeSafe-Danger-Zone-Images': 'true'}"
+          - "litellm__dec.litellm_params.extra_headers == {'TypeSafe-Danger-Zone-Images': 'true'}"
           # an alias without the optional keys renders neither
           - "'model_info' not in litellm__def"
           - "'extra_headers' not in litellm__def.litellm_params"
@@ -489,7 +489,7 @@
           - litellm__owui_append.merged.OPENAI_API_BASE_URLS == ['http://litellm:4000/v1', 'https://agent.example.com/v1']
           - litellm__owui_append.merged.OPENAI_API_KEYS == ['sk-molecule-gateway', 'molecule-agent-key-new']
           - "'0' not in litellm__owui_append.merged.OPENAI_API_CONFIGS"
-          - "owui_append.merged.OPENAI_API_CONFIGS['1'] == {'enable': true, 'model_ids': ['agent-model'], 'prefix_id': ''}"
+          - "litellm__owui_append.merged.OPENAI_API_CONFIGS['1'] == {'enable': true, 'model_ids': ['agent-model'], 'prefix_id': ''}"
           - litellm__owui_append.summary | map(attribute='key') | select('search', 'molecule') | list | length == 0
         fail_msg: "Append case: {{ litellm__owui_append.merged.OPENAI_API_BASE_URLS }} / configs {{ litellm__owui_append.merged.OPENAI_API_CONFIGS }}"
 
@@ -510,8 +510,8 @@
           # The short key list was padded for the gateway rather than shifted onto it.
           - litellm__owui_replace.merged.OPENAI_API_KEYS == ['molecule-agent-key-new', '']
           - litellm__owui_replace.merged.OPENAI_API_CONFIGS['0'].enable
-          - "owui_replace.merged.OPENAI_API_CONFIGS['0'].tags == [{'name': 'agent'}]"
-          - "owui_replace.merged.OPENAI_API_CONFIGS['1'] == {'enable': true, 'prefix_id': 'gw'}"
+          - "litellm__owui_replace.merged.OPENAI_API_CONFIGS['0'].tags == [{'name': 'agent'}]"
+          - "litellm__owui_replace.merged.OPENAI_API_CONFIGS['1'] == {'enable': true, 'prefix_id': 'gw'}"
         fail_msg: "Replace case: {{ litellm__owui_replace.merged.OPENAI_API_CONFIGS }}"
 
     # ---- MCP servers declared in config.yaml (variants rendered by converge.yml) ------------
@@ -576,9 +576,9 @@
           - litellm__w.timeout is number and litellm__w.timeout is not string and litellm__w.timeout == 30
           - litellm__t.timeout == 2.5
           - litellm__w.scopes == ['https://scopes.example.com/auth/documents.readonly', 'openid']
-          - "_w.static_headers == {'X-Example-Project': 'os.environ/EXAMPLE_MCP_PROJECT_HEADER'}"
+          - "litellm__w.static_headers == {'X-Example-Project': 'os.environ/EXAMPLE_MCP_PROJECT_HEADER'}"
           - litellm__t.static_headers == {}
-          - "_w.description == 'Example workspace — documents: read only'"
+          - "litellm__w.description == 'Example workspace — documents: read only'"
         fail_msg: "mcp_servers rendered wrongly. Got: {{ litellm__servers }}"
 
     - name: The shim and the declared servers share ONE mcp_servers block, and neither is lost

@@ -1,12 +1,6 @@
 ---
-# AUTO-GENERATED argument spec — DO NOT EDIT.
-#
-# Source of truth: roles/litellm/meta/argument_specs.py
-# Regenerate:      venv/bin/python tools/argspec/cli.py x generate litellm
-#
-# Edits here are silently overwritten on the next generation. To change a value or its
-# documentation, change the OptionSpec in the source file above — descriptions there
-# are emitted as the comments in this file.
+# The role's settings, checked by Ansible before the role runs. Edit this file by hand, together
+# with defaults/main.yml and the README.
 argument_specs:
   main:
     short_description: Deploy the LiteLLM gateway, Open WebUI and Postgres as one stack

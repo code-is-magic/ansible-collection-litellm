@@ -95,7 +95,8 @@ or upstream.
 ## Requirements
 
 - ansible-core 2.19 or newer on the controller, Python 3.11 or newer on the host a role runs on.
-- `community.docker` and `richard_lynch.common` for `litellm`; other roles need no additional collection.
+- `community.docker` and `richard_lynch.common`, which only `litellm` uses. They are dependencies of the
+  collection, so installing it installs them, and what they depend on, whichever role you run.
 - A LiteLLM gateway with a database for the management roles. The requests follow the admin API of LiteLLM v1.112.2.
 - `oauth_consent` runs on the controller and needs a browser there, or a way to open an address
   from a file on it. `oauth_mcp_probe` needs a host that reaches the upstream MCP server and its
