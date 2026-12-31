@@ -20,13 +20,15 @@
       /search_tools/list: {search_tools: [{search_tool_name: brave-search}]}
       /v1/mcp/server: [{server_name: context7}, {server_name: example_docs}]
     litellm__routes:
-      full: "{{ litellm__routes_common | combine({'/v1/models': {'data': [{'id': 'gw-chat'}, {'id': 'claude-x'}]}}) }}"
+      full: "{{ litellm__routes_common | combine({'/v1/models': {'data': [{'id': 'gw-chat'}, {'id': 'gw-chat'}, {'id': 'claude-x'}]}}) }}"
       no_alias: "{{ litellm__routes_common | combine({'/v1/models': {'data': [{'id': 'claude-x'}]}}) }}"
     litellm__base:
       litellm__role_tasks: "{{ playbook_dir }}/../../tasks"
       litellm_master_key: "sk-molecule-master-key-placeholder"
       litellm__providers_present: [anthropic]
       litellm_model_aliases: [{name: gw-chat, model: anthropic/claude-x}]
+      # Several deployments for one alias must not change name-based read-backs.
+      litellm_anthropic_extra_api_keys: [test-extra-one, test-extra-two]
       litellm_brave_search_api_key: "molecule-brave-placeholder"
       litellm_brave_search_tool_name: brave-search
       litellm_mcp_context7_enabled: true

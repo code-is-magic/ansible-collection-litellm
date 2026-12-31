@@ -36,7 +36,12 @@ litellm_open_webui_bind_address: "127.0.0.1"
 # at least one being non-empty, so an all-empty config fails loudly instead of starting a
 # proxy that advertises nothing.
 litellm_anthropic_api_key: ""
+# Additional distinct keys require the primary key; each adds a wildcard and alias deployment.
+# Store values in a secret store, and load them with lookups (see README).
 litellm_anthropic_extra_api_keys: []
+# Optional LiteLLM v1.112.2 router checks. Unset leaves LiteLLM defaults unchanged.
+# prompt_caching keeps cached prompts on one deployment; deployment_affinity pins virtual keys.
+# litellm_optional_pre_call_checks: [prompt_caching]
 litellm_openai_api_key: ""
 litellm_gemini_api_key: ""
 # OpenRouter: one key, hundreds of models, including providers with no direct account.

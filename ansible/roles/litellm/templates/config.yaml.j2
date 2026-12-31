@@ -17,7 +17,7 @@ model_list:
     litellm_params:
       model: "anthropic/*"
       api_key: os.environ/ANTHROPIC_API_KEY
-{% for _key in litellm_anthropic_extra_api_keys %}
+{% for _key in litellm_anthropic_extra_api_keys | default([]) %}
   - model_name: "anthropic/*"
     litellm_params:
       model: "anthropic/*"
@@ -122,7 +122,7 @@ model_list:
     model_info: {{ _a.model_info | to_json }}
 {% endif %}
 {% if _prov == 'anthropic' %}
-{% for _key in litellm_anthropic_extra_api_keys %}
+{% for _key in litellm_anthropic_extra_api_keys | default([]) %}
   - model_name: "{{ _a.name }}"
     litellm_params:
       model: "{{ _a.model }}"
@@ -282,9 +282,12 @@ general_settings:
 
 router_settings:
   num_retries: {{ litellm_num_retries | int }}
-{% if litellm_anthropic_extra_api_keys | length > 0 %}
+{% if litellm_optional_pre_call_checks | default([]) | length > 0 %}
+  optional_pre_call_checks: {{ litellm_optional_pre_call_checks | to_json }}
+{% endif %}
+{% if litellm_anthropic_extra_api_keys | default([]) | length > 0 %}
   retry_policy:
-    BadRequestErrorRetries: {{ [litellm_anthropic_extra_api_keys | length + 2, 10] | min }}
+    BadRequestErrorRetries: {{ litellm_anthropic_extra_api_keys | length }}
 {% endif %}
 {% if litellm_model_aliases | default([]) | selectattr('fallback', 'defined') | list | length > 0 %}
   # An alias's fallback is another ALIAS on a different upstream (asserted by the role).

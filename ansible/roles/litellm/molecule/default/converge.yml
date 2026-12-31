@@ -1,6 +1,7 @@
 ---
 # Render-only scenario, with no Docker: it proves the templates render correct, parseable artifacts
-# for several variable combinations, not that the stack runs. tests/boot proves that.
+# for several variable combinations, not that the stack runs. tests/boot starts the gateway and
+# Postgres from what the role renders.
 #
 # Four variants are rendered because the interesting logic is CONDITIONAL:
 #   full/    every provider set        -> all provider blocks present, plus the ElevenLabs

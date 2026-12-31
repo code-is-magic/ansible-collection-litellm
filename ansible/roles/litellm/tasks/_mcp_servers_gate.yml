@@ -173,7 +173,7 @@
       vars:
         _clash: >-
           {{ (litellm__mcp_env_names | intersect(_reserved_env)) +
-             (litellm__mcp_env_names | select('match', '^ANTHROPIC_EXTRA_API_KEY_[0-9]+(?![^!]|!)') | list) }}
+             (litellm__mcp_env_names | select('match', '^ANTHROPIC_EXTRA_API_KEY_[0-9]+' ~ _end) | list) }}
       ansible.builtin.assert:
         that:
           - _clash | length == 0

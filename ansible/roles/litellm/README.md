@@ -90,9 +90,29 @@ each key to the wildcard and each Anthropic alias. The keys are kept in
 An additional key adds capacity when it belongs to a different organization:
 Anthropic's usage limits are per organization, not per key.
 
+For example, with 1Password (`community.general.onepassword`):
+
+```yaml
+litellm_anthropic_api_key: "{{ lookup('community.general.onepassword', 'anthropic-primary', field='credential') }}"
+litellm_anthropic_extra_api_keys:
+  - "{{ lookup('community.general.onepassword', 'anthropic-second', field='credential') }}"
+  - "{{ lookup('community.general.onepassword', 'anthropic-third', field='credential') }}"
+litellm_optional_pre_call_checks: [prompt_caching]
+```
+
+Each extra key must be a nonempty, distinct string and differ from the primary key.
+`litellm_optional_pre_call_checks` is unset by default and accepts only the checks
+supported by LiteLLM v1.112.2: `prompt_caching`, `router_budget_limiting`,
+`responses_api_deployment_check`, `deployment_affinity`, `session_affinity`,
+`forward_client_headers_by_model_group`, `enforce_model_rate_limits`, and
+`encrypted_content_affinity`. `prompt_caching` routes repeated cached prompts to
+the same deployment, useful when organizations have separate caches. Conversely,
+`deployment_affinity` pins each virtual key to a deployment and defeats balancing.
+
 When extra keys are present the role sets `BadRequestErrorRetries`, because a
 capped Anthropic organization can return HTTP 400. This retry policy applies to
-400 errors from every provider, including malformed requests.
+400 errors from every provider, including malformed requests. The retry count equals
+the number of extra keys, allowing one attempt per key.
 
 ### Making OpenRouter models pickable
 
@@ -604,8 +624,13 @@ no `litellm_version` field.
 
 ## Testing
 
-`tests/boot` starts the real stack in Docker, converges it twice and requires
-that the second run changes nothing. `molecule/default` is **render-only**: it
+Run `roles/litellm/tests/pool/run.sh` from `ansible/` to render the role templates
+and exercise Anthropic routing against an offline stand-in in both the role’s default
+image and LiteLLM v1.112.2, the version used for the retry measurements.
+
+`tests/boot` renders the files with the role, starts the gateway and Postgres in
+Docker, does so twice and requires that the second run changes nothing. It does
+not start Redis or Open WebUI, and does not run `tasks/main.yml`. `molecule/default` is **render-only**: it
 renders the templates for four variants — all providers set, only one set, and
 declared MCP servers with and without the Context7 shim — and asserts structurally (`from_yaml`-parsed, not just substring-matched) that:
 

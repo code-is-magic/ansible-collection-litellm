@@ -18,6 +18,7 @@
          + (['ollama'] if (litellm_ollama_enabled | bool
                            and (litellm_ollama_models | default([]) | length > 0)) else []) }}
 
+# Run before main preflight; config.yml repeats this because it is also a standalone entrypoint.
 - name: HARD GATE — Anthropic key pool must be well formed
   ansible.builtin.include_tasks: _anthropic_pool_gate.yml
 

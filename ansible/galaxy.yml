@@ -36,6 +36,7 @@ build_ignore:
   - devkit.toml
   - tests/boot
   - roles/*/tests/boot
+  - roles/*/tests/pool
   - roles/*/molecule
   - stack.mk
   - PURPOSE.md

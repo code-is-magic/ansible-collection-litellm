@@ -12,11 +12,15 @@
     litellm__anthropic_invalid_positions: []
 
 - name: Check extra Anthropic keys without exposing their values
+  vars:
+    # What app.env holds verbatim, as _re_env_value in _mcp_servers_gate.yml, and no space. The
+    # pattern has no backslash, which YAML and Jinja may change, and ends in "no character
+    # follows": a bare `$` also matches before a final newline.
+    _re_key: "^[]!%&(-[^-~]+(?![^!]|!)"
   ansible.builtin.set_fact:
     litellm__anthropic_invalid_positions: >-
       {{ litellm__anthropic_invalid_positions | default([]) +
-         ([litellm__key_index + 1] if (item is not string or item | length == 0 or
-           item != item | trim or '\n' in item or '\r' in item or
+         ([litellm__key_index + 1] if (item is not string or item is not match(_re_key) or
            item == litellm_anthropic_api_key or
            item in litellm_anthropic_extra_api_keys[:litellm__key_index]) else []) }}
   loop: "{{ litellm_anthropic_extra_api_keys }}"
@@ -36,4 +40,15 @@
     that:
       - litellm_anthropic_extra_api_keys | length == 0 or litellm_anthropic_api_key | length > 0
     fail_msg: Extra Anthropic key at position 1 requires litellm_anthropic_api_key.
+    quiet: true
+
+- name: Load LiteLLM v1.112.2 optional pre-call check names
+  ansible.builtin.include_vars: "{{ litellm__role_path | default(role_path) }}/vars/optional_pre_call_checks.yml"
+
+- name: HARD GATE — optional pre-call checks must be a list of supported names
+  ansible.builtin.assert:
+    that:
+      - litellm_optional_pre_call_checks | default([]) | type_debug == 'list'
+      - litellm_optional_pre_call_checks | default([]) | reject('in', litellm__allowed_pre_call_checks) | list | length == 0
+    fail_msg: litellm_optional_pre_call_checks must be a list of supported LiteLLM v1.112.2 check names.
     quiet: true

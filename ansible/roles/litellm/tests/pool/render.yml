@@ -1,0 +1,41 @@
+---
+- name: Render pool test files from the role templates
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../../defaults/main.yml
+  tasks:
+    # Block variables: a play's own would lose to vars_files, which holds the role's defaults.
+    - name: Render with one extra key
+      vars:
+        litellm_config_dir: /tmp/litellm-pool
+        litellm_master_key: sk-pool-test
+        litellm_salt_key: pool-salt
+        litellm_postgres_password: pool-password
+        # The two containers share one network namespace.
+        litellm_postgres_container_name: 127.0.0.1
+        litellm_anthropic_api_key: k1
+        litellm_anthropic_extra_api_keys: [k2]
+        litellm_redis_enabled: false
+        litellm_model_aliases:
+          - name: cheap
+            model: anthropic/claude-haiku-5-5
+        litellm_optional_pre_call_checks: "{{ litellm__checks | default([]) }}"
+      block:
+        - name: Render role templates
+          ansible.builtin.template:
+            src: "../../templates/{{ item }}.j2"
+            dest: "{{ litellm__output }}/{{ item }}"
+            mode: "0644"
+          loop: [config.yaml, app.env, postgres.env]
+          no_log: true
+        - name: Record the images and the database's names
+          ansible.builtin.copy:
+            dest: "{{ litellm__output }}/{{ item.name }}"
+            content: "{{ item.value }}"
+            mode: "0644"
+          loop:
+            - {name: image, value: "{{ litellm_image }}"}
+            - {name: postgres-image, value: "{{ litellm_postgres_image }}"}
+            - {name: postgres-user, value: "{{ litellm_postgres_user }}"}
+            - {name: postgres-db, value: "{{ litellm_postgres_db }}"}
