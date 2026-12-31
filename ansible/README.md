@@ -13,7 +13,7 @@ Pin `richard_lynch.litellm` in your own requirements. With a configured Galaxy v
 server named `private`, install the release through its group endpoint.
 
 ```sh
-ansible-galaxy collection install richard_lynch.litellm:1.1.0 --server private -p ./collections
+ansible-galaxy collection install richard_lynch.litellm:1.2.0 --server private -p ./collections
 ```
 
 A public Galaxy import can finish later than the internal release. Check the
@@ -22,9 +22,9 @@ use the original archive from [GitHub Releases](https://github.com/code-is-magic
 in an empty directory. Stop on any checksum mismatch.
 
 ```sh
-gh release download v1.1.0 --repo code-is-magic/ansible-collection-litellm --pattern '*.tar.gz' --pattern SHA256SUMS
+gh release download v1.2.0 --repo code-is-magic/ansible-collection-litellm --pattern '*.tar.gz' --pattern SHA256SUMS
 sha256sum --check --strict SHA256SUMS
-ansible-galaxy collection install ./richard_lynch-litellm-1.1.0.tar.gz -p ./collections --offline
+ansible-galaxy collection install ./richard_lynch-litellm-1.2.0.tar.gz -p ./collections --offline
 ```
 
 Keep the registry token in your approved credential store. Never put it in the

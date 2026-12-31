@@ -184,6 +184,8 @@ The one task that is given a value is `no_log`, and is not let fail there, so no
 printed. Two tasks after it print the report and stop the play, and are given no value. A value is
 sent in a request's body or header, never in its address, and an error names the request and its
 status alone. In reports the id of a key (the gateway makes it from the value) is hidden too.
+Whatever looks like a key is hidden wherever it stands, so a long name with `sk-` in it, such as
+`task-embedding-model`, is shown in part: `ta[hidden]`. Only the report is changed by that.
 
 It must not run at the same time as another writer of the same keys.
 

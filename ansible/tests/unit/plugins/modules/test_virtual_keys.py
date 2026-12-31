@@ -496,17 +496,39 @@ def test_values_a_gateway_that_gives_a_value_back_as_a_name_does_not_get_it_said
     assert "[hidden]" in json.dumps(result)
 
 
-@pytest.mark.parametrize("field", ["models", "budget_duration"])
-def test_values_a_foreign_key_of_any_shape_does_not_get_said(stand_in, kit, field):
+@pytest.mark.parametrize("before", ["", "prefix-", "prefix_", "prefix"])
+@pytest.mark.parametrize("field", ["models", "budget_duration", "access group"])
+def test_values_a_foreign_key_of_any_shape_does_not_get_said(
+    stand_in, kit, field, before
+):
     # Every sign a key may have, in short pieces, and nobody gave it to this run.
     parts = [secrets.token_hex(3) for _each in range(6)]
     foreign = "sk-%s.%s/%s+%s=%s~%s" % tuple(parts)
     assert key_plan.VALUE.match(foreign)
-    shown = [foreign, "small-model"] if field == "models" else foreign
-    stand_in.state.shows_of_key = {field: shown}
-    said = json.dumps(carried_out(stand_in, kit, declared(budget_duration="30d")))
-    assert "[hidden]" in said
+    name, state = before + foreign, stand_in.state
+    if field == "access group":
+        group = {"access_group_id": "id-of-more", "access_group_name": name}
+        state.groups.append(dict(state.groups[0], access_model_names=["extra"], **group))
+        state.shows_of_key = {"access_group_ids": ["id-of-more"]}
+    else:
+        state.shows_of_key = {
+            field: [name, "small-model"] if field == "models" else name
+        }
+    result = carried_out(stand_in, kit, declared(budget_duration="30d"))
+    said = json.dumps(result)
+    assert before + "[hidden]" in said
+    assert result["proved"] is False
     assert not [part for part in parts if part in said]
+
+
+def test_values_that_are_hidden_are_compared_and_sent_as_they_are(stand_in, kit):
+    model = "task-embedding-model"
+    result = carried_out(stand_in, kit, declared(models=[model]))
+    assert (result["failure"], result["proved"]) == ("", True)
+    assert stand_in.state.asked_to_mint[0]["models"] == [model]
+    assert result["held"][0]["models"] == ["ta[hidden]"]
+    result = carried_out(stand_in, kit, declared(models=[model]))
+    assert (result["failure"], result["changed"]) == ("", False)
 
 
 def test_values_the_module_itself_prints_none(stand_in, kit, capsys):

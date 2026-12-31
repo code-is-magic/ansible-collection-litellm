@@ -229,9 +229,10 @@ from ansible_collections.richard_lynch.litellm.plugins.module_utils.gateway impo
 
 HIDDEN = "[hidden]"
 # What a key looks like, and its id: the gateway makes that from the value (its SHA-256). Nothing
-# of either shape leaves the module, whoever's it is and wherever the gateway put it.
+# of either shape leaves the module, whoever's it is and wherever the gateway put it: a key is
+# hidden inside a longer name too. For what is said only, never for what is compared or sent.
 LIKE_A_KEY = re.compile(
-    r"(?<![\w-])%s|(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])" % key_plan.KEY
+    r"%s|(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])" % key_plan.KEY
 )
 LOOKED = "Only looked (check mode): nothing was written, and nothing was proved."
 UNCHECKED = (
