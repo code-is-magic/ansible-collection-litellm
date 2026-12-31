@@ -2,7 +2,7 @@
 
 # richard_lynch.litellm
 
-Roles for a [LiteLLM](https://docs.litellm.ai/) gateway that other tooling installs and runs: they
+Roles that deploy and configure a [LiteLLM](https://docs.litellm.ai/) gateway: they
 declare what the gateway serves and which keys may use it. The roles for MCP servers never change or
 remove what is already there; `virtual_keys` changes and removes the keys its declaration names, and
 no other.
@@ -35,6 +35,7 @@ LiteLLM administrator credentials.
 
 | Kind | Name | What it does |
 | --- | --- | --- |
+| role | [`litellm`](roles/litellm/README.md) | Deploys LiteLLM, Postgres and Open WebUI as a Docker Compose stack, with optional Redis. |
 | role | [`config_mcp`](roles/config_mcp/README.md) | Registers MCP servers in the gateway and grants each to named keys, through an access group per server. Additive only, with a check mode that writes nothing, a look at which other records mention a server (a read of the gateway's lists, not a snapshot), and a proof of each grant after an apply. It does not promise that nobody else reaches a server: its README lists [every way to a server and whether it is read](roles/config_mcp/README.md#every-way-to-a-server), and every report ends with what is not looked at. |
 | module | `mcp_servers` | What the role calls. `ansible-doc richard_lynch.litellm.mcp_servers` |
 | role | [`oauth_consent`](roles/oauth_consent/README.md) | Gets a refresh token from a person's consent, on the controller: the OAuth 2.0 authorization code flow with PKCE on a loopback redirect. It returns the token to the caller in one hidden fact and stores nothing. It refuses unless a refresh token came back, every requested scope was granted and the account is the expected one with a verified address. With `--check` it listens on nothing, opens nothing and sends nothing. |
@@ -48,7 +49,7 @@ LiteLLM administrator credentials.
 | role | [`virtual_keys`](roles/virtual_keys/README.md) | Declares virtual keys: each with the models it may call, and a budget, rate limits, an expiry and routes when you name them. The caller brings each value from its own secret store. A key is found by its alias, changed only in a declared field, and removed when declared absent. It refuses, with nothing written, an alias that is there with another value and a key without a list of models. After an apply it proves with the key itself that each declared model is let through, and that a model it is not declared and an admin route are refused. It does not call a model or run into a limit. With `--check` it writes nothing. |
 | module | `virtual_keys` | What the role calls. `ansible-doc richard_lynch.litellm.virtual_keys` |
 
-Installing or configuring LiteLLM itself is not part of this collection.
+The deployment role and the gateway management roles can be used independently.
 
 What a role is given, a master key or a key's value included, reaches the host as the arguments of
 its module, as with any Ansible module. With Ansible's default transport they are in a temporary
@@ -94,8 +95,8 @@ or upstream.
 ## Requirements
 
 - ansible-core 2.19 or newer on the controller, Python 3.11 or newer on the host a role runs on.
-- No other collection.
-- A LiteLLM gateway with a database. The requests follow the admin API of LiteLLM v1.112.2.
+- `community.docker` and `richard_lynch.common` for `litellm`; other roles need no additional collection.
+- A LiteLLM gateway with a database for the management roles. The requests follow the admin API of LiteLLM v1.112.2.
 - `oauth_consent` runs on the controller and needs a browser there, or a way to open an address
   from a file on it. `oauth_mcp_probe` needs a host that reaches the upstream MCP server and its
   authorization server.

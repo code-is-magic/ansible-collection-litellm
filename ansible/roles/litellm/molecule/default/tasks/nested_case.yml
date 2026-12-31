@@ -1,0 +1,40 @@
+---
+# Runs one probe playbook in a NESTED ansible-playbook, so `--check` is the real flag:
+# `ansible_check_mode` cannot be set from a variable, and a block-level `check_mode:` does not set
+# it either. Each case states whether the run must PASS or FAIL, and the text the output must
+# carry, so a case cannot pass by failing for an unrelated reason. Failures may be printed on
+# stderr (molecule sets that), so the text is looked for in both streams.
+#
+# Two optional keys: `args` (more ansible-playbook arguments, for example -vvv or another
+# variables file) and `absent` (text the output must NOT carry, for a case that proves a value
+# is never printed).
+- name: "Write the variables for case {{ litellm__case.name }}"
+  ansible.builtin.copy:
+    dest: "{{ litellm__case_dir }}/{{ litellm__case.name }}.json"
+    content: "{{ litellm__case.vars | to_json }}"
+    mode: "0600"
+
+- name: "Run case {{ litellm__case.name }}"
+  ansible.builtin.command:
+    argv: >-
+      {{ [ansible_playbook_python, '-m', 'ansible.cli.playbook', '-i', 'localhost,', '-c', 'local',
+          '-e', 'ansible_python_interpreter=' ~ ansible_playbook_python,
+          '-e', '@' ~ litellm__case_dir ~ '/' ~ litellm__case.name ~ '.json', litellm__case.probe]
+         + (['--check'] if litellm__case.check else []) + (litellm__case.args | default([])) }}
+  environment:
+    ANSIBLE_NOCOLOR: "1"
+    ANSIBLE_FORCE_COLOR: "0"
+  register: litellm__case_run
+  changed_when: false
+  failed_when: false
+
+- name: "Case must have the expected outcome: {{ litellm__case.name }}"
+  ansible.builtin.assert:
+    that:
+      - (litellm__case_run.rc == 0) == (litellm__case.pass | bool)
+      - litellm__case.expect in (litellm__case_run.stdout ~ litellm__case_run.stderr)
+      - (litellm__case.absent | default('')) == '' or litellm__case.absent not in (litellm__case_run.stdout ~ litellm__case_run.stderr)
+    fail_msg: >-
+      Case {{ litellm__case.name }}: rc={{ litellm__case_run.rc }}, output ends:
+      {{ litellm__case_run.stdout[-3000:] }} {{ litellm__case_run.stderr[-2000:] }}
+    quiet: true
