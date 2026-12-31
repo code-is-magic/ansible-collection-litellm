@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Add an optional pool of Anthropic keys and a bounded bad-request retry policy.
+
 ## [1.3.0] - 2026-12-31
 
 ### Added

@@ -171,7 +171,9 @@
 
     - name: HARD GATE — litellm_mcp_server_env must not set a variable the role already writes
       vars:
-        _clash: "{{ litellm__mcp_env_names | intersect(_reserved_env) }}"
+        _clash: >-
+          {{ (litellm__mcp_env_names | intersect(_reserved_env)) +
+             (litellm__mcp_env_names | select('match', '^ANTHROPIC_EXTRA_API_KEY_[0-9]+(?![^!]|!)') | list) }}
       ansible.builtin.assert:
         that:
           - _clash | length == 0

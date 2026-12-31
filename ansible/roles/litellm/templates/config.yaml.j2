@@ -1,5 +1,5 @@
 ---
-# Rendered by roles/service_litellm. Do not edit on the host.
+# Rendered by richard_lynch.litellm.litellm. Do not edit on the host.
 #
 # Every provider block is conditional on its key resolving non-empty. A model_list entry
 # with an empty api_key LOADS FINE and only fails at request time -- a silent
@@ -17,6 +17,12 @@ model_list:
     litellm_params:
       model: "anthropic/*"
       api_key: os.environ/ANTHROPIC_API_KEY
+{% for _key in litellm_anthropic_extra_api_keys %}
+  - model_name: "anthropic/*"
+    litellm_params:
+      model: "anthropic/*"
+      api_key: os.environ/ANTHROPIC_EXTRA_API_KEY_{{ loop.index }}
+{% endfor %}
 {% endif %}
 {% if litellm_openai_api_key | default('') | length > 0 %}
   # ---- OpenAI ----
@@ -115,6 +121,20 @@ model_list:
 {% if _a.model_info is defined %}
     model_info: {{ _a.model_info | to_json }}
 {% endif %}
+{% if _prov == 'anthropic' %}
+{% for _key in litellm_anthropic_extra_api_keys %}
+  - model_name: "{{ _a.name }}"
+    litellm_params:
+      model: "{{ _a.model }}"
+      api_key: os.environ/ANTHROPIC_EXTRA_API_KEY_{{ loop.index }}
+{% if _a.extra_headers is defined %}
+      extra_headers: {{ _a.extra_headers | to_json }}
+{% endif %}
+{% if _a.model_info is defined %}
+    model_info: {{ _a.model_info | to_json }}
+{% endif %}
+{% endfor %}
+{% endif %}
 {% endfor %}
 {% endif %}
 {% if litellm_ollama_enabled | bool and litellm_ollama_models | default([]) | length > 0 %}
@@ -149,7 +169,7 @@ search_tools:
       api_key: os.environ/BRAVE_API_KEY
 {% endif %}
 {% if litellm_mcp_context7_enabled | default(false) | bool %}
-# ---- MCP gateway (DEPRECATED shim, removed in 3.0.0) --------------------------------------
+# ---- MCP gateway (DEPRECATED shim, removed in 2.0.0) --------------------------------------
 # MCP servers belong in the gateway's database (admin API or the OpenTofu provider). This block
 # is rendered only while a caller still sets litellm_mcp_context7_enabled.
 #
@@ -262,6 +282,10 @@ general_settings:
 
 router_settings:
   num_retries: {{ litellm_num_retries | int }}
+{% if litellm_anthropic_extra_api_keys | length > 0 %}
+  retry_policy:
+    BadRequestErrorRetries: {{ [litellm_anthropic_extra_api_keys | length + 2, 10] | min }}
+{% endif %}
 {% if litellm_model_aliases | default([]) | selectattr('fallback', 'defined') | list | length > 0 %}
   # An alias's fallback is another ALIAS on a different upstream (asserted by the role).
   fallbacks:

@@ -18,6 +18,9 @@
          + (['ollama'] if (litellm_ollama_enabled | bool
                            and (litellm_ollama_models | default([]) | length > 0)) else []) }}
 
+- name: HARD GATE — Anthropic key pool must be well formed
+  ansible.builtin.include_tasks: _anthropic_pool_gate.yml
+
 # ---------------------------------------------------------------------------------------
 # Preflight. These gates exist because every failure they catch is SILENT at run time:
 # LiteLLM starts happily with no usable provider, with a non-sk- master key it then rejects

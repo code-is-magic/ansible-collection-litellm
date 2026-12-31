@@ -81,6 +81,19 @@ Wildcard model names (`anthropic/*`, `openai/*`, `gemini/*`, `openrouter/*`,
 it ships with no config change. Ollama is listed explicitly because Ollama has
 no wildcard support.
 
+### Anthropic key pool
+
+`litellm_anthropic_extra_api_keys` defaults to an empty list. Set it to distinct
+additional keys alongside `litellm_anthropic_api_key` to add a deployment for
+each key to the wildcard and each Anthropic alias. The keys are kept in
+`app.env`, and the configuration refers to environment variable names only.
+An additional key adds capacity when it belongs to a different organization:
+Anthropic's usage limits are per organization, not per key.
+
+When extra keys are present the role sets `BadRequestErrorRetries`, because a
+capped Anthropic organization can return HTTP 400. This retry policy applies to
+400 errors from every provider, including malformed requests.
+
 ### Making OpenRouter models pickable
 
 The `openrouter/*` wildcard **routes** every OpenRouter model but **enumerates

@@ -1,0 +1,39 @@
+---
+# Check the shape separately, so an invalid list never reaches the secret-bearing loop.
+- name: HARD GATE — extra Anthropic keys must be a list
+  ansible.builtin.assert:
+    that:
+      - litellm_anthropic_extra_api_keys | type_debug == 'list'
+    fail_msg: litellm_anthropic_extra_api_keys must be a list.
+    quiet: true
+
+- name: Reset invalid key positions for this render
+  ansible.builtin.set_fact:
+    litellm__anthropic_invalid_positions: []
+
+- name: Check extra Anthropic keys without exposing their values
+  ansible.builtin.set_fact:
+    litellm__anthropic_invalid_positions: >-
+      {{ litellm__anthropic_invalid_positions | default([]) +
+         ([litellm__key_index + 1] if (item is not string or item | length == 0 or
+           item != item | trim or '\n' in item or '\r' in item or
+           item == litellm_anthropic_api_key or
+           item in litellm_anthropic_extra_api_keys[:litellm__key_index]) else []) }}
+  loop: "{{ litellm_anthropic_extra_api_keys }}"
+  loop_control:
+    index_var: litellm__key_index
+  no_log: true
+
+- name: HARD GATE — each extra Anthropic key must be usable and distinct
+  ansible.builtin.assert:
+    that:
+      - litellm__anthropic_invalid_positions | default([]) | length == 0
+    fail_msg: "Invalid or repeated extra Anthropic key at position(s): {{ litellm__anthropic_invalid_positions | default([]) | join(', ') }}."
+    quiet: true
+
+- name: HARD GATE — extra Anthropic keys require the first key
+  ansible.builtin.assert:
+    that:
+      - litellm_anthropic_extra_api_keys | length == 0 or litellm_anthropic_api_key | length > 0
+    fail_msg: Extra Anthropic key at position 1 requires litellm_anthropic_api_key.
+    quiet: true

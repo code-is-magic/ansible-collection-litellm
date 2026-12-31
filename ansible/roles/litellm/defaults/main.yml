@@ -36,6 +36,7 @@ litellm_open_webui_bind_address: "127.0.0.1"
 # at least one being non-empty, so an all-empty config fails loudly instead of starting a
 # proxy that advertises nothing.
 litellm_anthropic_api_key: ""
+litellm_anthropic_extra_api_keys: []
 litellm_openai_api_key: ""
 litellm_gemini_api_key: ""
 # OpenRouter: one key, hundreds of models, including providers with no direct account.
