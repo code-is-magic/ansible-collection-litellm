@@ -1,0 +1,108 @@
+---
+- name: Verify pool renders and refusals
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../../defaults/main.yml
+  tasks:
+    # Block variables: a play's own would lose to vars_files, which holds the role's defaults.
+    - name: Check the renders and the refusals
+      vars:
+        litellm__role_path: "{{ playbook_dir }}/../.."
+        litellm__case_dir: /tmp/molecule-litellm-pool-gate
+        litellm__marker: molecule-pool-secret-marker
+        litellm__base:
+          litellm_anthropic_api_key: primary-placeholder
+          litellm_anthropic_extra_api_keys: ["{{ litellm__marker }}"]
+        litellm__cases:
+          - {name: list-shape, expect: must be a list, vars: {litellm_anthropic_extra_api_keys: wrong}}
+          - {name: empty, expect: 'position(s): 2', vars: {litellm_anthropic_extra_api_keys: ['{{ litellm__marker }}', '']}}
+          - {name: non-string, expect: 'position(s): 2', vars: {litellm_anthropic_extra_api_keys: ['{{ litellm__marker }}', 4]}}
+          - {name: repeated, expect: 'position(s): 2', vars: {litellm_anthropic_extra_api_keys: ['{{ litellm__marker }}', '{{ litellm__marker }}']}}
+          - {name: primary, expect: 'position(s): 2', vars: {litellm_anthropic_extra_api_keys: ['{{ litellm__marker }}', primary-placeholder]}}
+          - {name: newline-inside, expect: 'position(s): 2', vars: {litellm_anthropic_extra_api_keys: ['{{ litellm__marker }}', "key\nINJECTED=1"]}}
+          - {name: newline-at-end, expect: 'position(s): 2', vars: {litellm_anthropic_extra_api_keys: ['{{ litellm__marker }}', "key\n"]}}
+          - {name: return-inside, expect: 'position(s): 2', vars: {litellm_anthropic_extra_api_keys: ['{{ litellm__marker }}', "key\rINJECTED=1"]}}
+          - {name: space, expect: 'position(s): 2', vars: {litellm_anthropic_extra_api_keys: ['{{ litellm__marker }}', 'key one']}}
+          - {name: dollar, expect: 'position(s): 2', vars: {litellm_anthropic_extra_api_keys: ['{{ litellm__marker }}', 'key$ONE']}}
+          - {name: quote, expect: 'position(s): 2', vars: {litellm_anthropic_extra_api_keys: ['{{ litellm__marker }}', '"key"']}}
+          - {name: missing-primary, expect: 'position 1 requires', vars: {litellm_anthropic_api_key: ''}}
+          - name: alias-with-an-id
+            expect: set model_info.id
+            vars: {litellm_model_aliases: [{name: one, model: anthropic/claude-one, model_info: {id: stable}}]}
+          - {name: unknown-check, expect: supported LiteLLM, vars: {litellm_optional_pre_call_checks: [unknown]}}
+          - {name: checks-shape, expect: supported LiteLLM, vars: {litellm_optional_pre_call_checks: wrong}}
+        litellm_config_dir: /tmp/molecule-litellm/pool
+        litellm_master_key: sk-pool-test
+        litellm_salt_key: pool-salt
+        litellm_postgres_password: pool-password
+        litellm_redis_enabled: false
+        litellm_anthropic_api_key: primary-placeholder
+        litellm_anthropic_extra_api_keys: [extra-one, extra-two]
+        litellm_openai_api_key: openai-placeholder
+        litellm_optional_pre_call_checks: [prompt_caching]
+        litellm_model_aliases:
+          - {name: a1, model: anthropic/claude-one, model_info: {mode: chat}, extra_headers: {Example: value}}
+          - {name: a2, model: anthropic/claude-two, model_info: {mode: chat}, extra_headers: {Example: value}}
+          - {name: other, model: openai/example}
+      block:
+        - name: Create test directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            mode: "0700"
+          loop: ["{{ litellm__case_dir }}", "{{ litellm_config_dir }}"]
+        - name: Render pool templates
+          ansible.builtin.template:
+            src: "{{ litellm__role_path }}/templates/{{ item }}.j2"
+            dest: "{{ litellm_config_dir }}/{{ item }}"
+            mode: "0600"
+          loop: [config.yaml, app.env]
+          no_log: true
+        - name: Read the pool render
+          ansible.builtin.set_fact:
+            litellm__config: "{{ lookup('ansible.builtin.file', litellm_config_dir ~ '/config.yaml') | from_yaml }}"
+            litellm__config_text: "{{ lookup('ansible.builtin.file', litellm_config_dir ~ '/config.yaml') }}"
+            litellm__env: "{{ lookup('ansible.builtin.file', litellm_config_dir ~ '/app.env') }}"
+          no_log: true
+        - name: Check all Anthropic deployments and preserved alias options
+          vars:
+            litellm__entries: "{{ litellm__config.model_list | selectattr('model_name', 'equalto', item) | list }}"
+          ansible.builtin.assert:
+            that:
+              - litellm__entries | length == 3
+              - >-
+                litellm__entries | map(attribute='litellm_params.api_key') | list
+                == ['os.environ/ANTHROPIC_API_KEY', 'os.environ/ANTHROPIC_EXTRA_API_KEY_1', 'os.environ/ANTHROPIC_EXTRA_API_KEY_2']
+              - "item == 'anthropic/*' or litellm__entries | map(attribute='model_info') | list == [{'mode': 'chat'}] * 3"
+              - "item == 'anthropic/*' or litellm__entries | map(attribute='litellm_params.extra_headers') | list == [{'Example': 'value'}] * 3"
+          loop: ['anthropic/*', a1, a2]
+        - name: Check other providers, retry policy, environment and secret isolation
+          ansible.builtin.assert:
+            that:
+              - litellm__config.model_list | selectattr('model_name', 'equalto', 'openai/*') | list | length == 1
+              - litellm__config.model_list | selectattr('model_name', 'equalto', 'other') | list | length == 1
+              - litellm__config.router_settings.retry_policy.BadRequestErrorRetries == 2
+              - litellm__config.router_settings.optional_pre_call_checks == ['prompt_caching']
+              - "'ANTHROPIC_API_KEY=primary-placeholder' in litellm__env"
+              - "'ANTHROPIC_EXTRA_API_KEY_1=extra-one' in litellm__env"
+              - "'ANTHROPIC_EXTRA_API_KEY_2=extra-two' in litellm__env"
+              - "'primary-placeholder' not in litellm__config_text"
+              - "'extra-one' not in litellm__config_text"
+              - "'extra-two' not in litellm__config_text"
+          no_log: true
+        - name: Run each refusal in a verbose nested playbook
+          ansible.builtin.include_tasks: tasks/nested_case.yml
+          vars:
+            litellm__case: >-
+              {{ {'probe': playbook_dir ~ '/probe_pool_gate.yml', 'check': false, 'pass': false,
+                  'args': ['-vvv'], 'absent': litellm__marker}
+                 | combine(litellm__case_item)
+                 | combine({'vars': litellm__base | combine(litellm__case_item.vars)}) }}
+          loop: "{{ litellm__cases }}"
+          loop_control: {loop_var: litellm__case_item, label: "{{ litellm__case_item.name }}"}
+        - name: Remove case files
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: ["{{ litellm__case_dir }}", "{{ litellm_config_dir }}"]

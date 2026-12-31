@@ -99,6 +99,18 @@ argument_specs:
           - entirely rather than rendering one that cannot authenticate.
         type: str
         required: false
+      litellm_anthropic_extra_api_keys:
+        description:
+          - Additional distinct Anthropic keys, each supplying another deployment.
+          - Requires litellm_anthropic_api_key. Values are secret.
+        type: raw
+        no_log: true
+        required: false
+      litellm_optional_pre_call_checks:
+        description:
+          - Optional router checks supported by LiteLLM v1.112.2.
+        type: raw
+        required: false
       litellm_openai_api_key:
         description:
           - OpenAI API key. Empty string omits the OpenAI entry.

@@ -81,6 +81,41 @@ Wildcard model names (`anthropic/*`, `openai/*`, `gemini/*`, `openrouter/*`,
 it ships with no config change. Ollama is listed explicitly because Ollama has
 no wildcard support.
 
+### Anthropic key pool
+
+`litellm_anthropic_extra_api_keys` defaults to an empty list. Set it to distinct
+additional keys alongside `litellm_anthropic_api_key` to add a deployment for
+each key to the wildcard and each Anthropic alias. The keys are kept in
+`app.env`, and the configuration refers to environment variable names only.
+An additional key adds capacity when it belongs to a different organization:
+Anthropic's usage limits are per organization, not per key.
+
+For example, with 1Password (`community.general.onepassword`):
+
+```yaml
+litellm_anthropic_api_key: "{{ lookup('community.general.onepassword', 'anthropic-primary', field='credential') }}"
+litellm_anthropic_extra_api_keys:
+  - "{{ lookup('community.general.onepassword', 'anthropic-second', field='credential') }}"
+  - "{{ lookup('community.general.onepassword', 'anthropic-third', field='credential') }}"
+litellm_optional_pre_call_checks: [prompt_caching]
+```
+
+Each extra key must be a nonempty, distinct string and differ from the primary key.
+An Anthropic alias must then not set `model_info.id`: its deployments would share one
+id, and LiteLLM could not tell the capped one from the other.
+`litellm_optional_pre_call_checks` is unset by default and accepts only the checks
+supported by LiteLLM v1.112.2: `prompt_caching`, `router_budget_limiting`,
+`responses_api_deployment_check`, `deployment_affinity`, `session_affinity`,
+`forward_client_headers_by_model_group`, `enforce_model_rate_limits`, and
+`encrypted_content_affinity`. `prompt_caching` routes repeated cached prompts to
+the same deployment, useful when organizations have separate caches. Conversely,
+`deployment_affinity` pins each virtual key to a deployment and defeats balancing.
+
+When extra keys are present the role sets `BadRequestErrorRetries`, because a
+capped Anthropic organization can return HTTP 400. This retry policy applies to
+400 errors from every provider, including malformed requests. The retry count equals
+the number of extra keys, allowing one attempt per key.
+
 ### Making OpenRouter models pickable
 
 The `openrouter/*` wildcard **routes** every OpenRouter model but **enumerates
@@ -591,8 +626,13 @@ no `litellm_version` field.
 
 ## Testing
 
-`tests/boot` starts the real stack in Docker, converges it twice and requires
-that the second run changes nothing. `molecule/default` is **render-only**: it
+Run `roles/litellm/tests/pool/run.sh` from `ansible/` to render the role templates
+and exercise Anthropic routing against an offline stand-in in both the role's default
+image and LiteLLM v1.112.2, the version used for the retry measurements.
+
+`tests/boot` renders the files with the role, starts the gateway and Postgres in
+Docker, does so twice and requires that the second run changes nothing. It does
+not start Redis or Open WebUI, and does not run `tasks/main.yml`. `molecule/default` is **render-only**: it
 renders the templates for four variants — all providers set, only one set, and
 declared MCP servers with and without the Context7 shim — and asserts structurally (`from_yaml`-parsed, not just substring-matched) that:
 
@@ -608,9 +648,9 @@ declared MCP servers with and without the Context7 shim — and asserts structur
   secret in a file that lands `0640` on the host
 - `app.env` exports exactly the configured providers
 - with `litellm_mcp_servers`, `litellm_mcp_server_env` and
-  `litellm_mcp_advertised_versions` left at their defaults, `config.yaml` and
-  `app.env` are **byte-identical** to what the role rendered before those
-  variables existed (their sha256 is pinned in `verify.yml`)
+  `litellm_mcp_advertised_versions` left at their defaults and no extra Anthropic
+  key, `config.yaml` and `app.env` are the bytes whose sha256 is pinned in
+  `verify.yml`, so an optional setting cannot add anything by default
 - declared MCP servers render whole and typed (`protocol_version` a string,
   booleans and numbers as such, `server_id` as given), in **one** `mcp_servers`
   block with the Context7 shim's server, with every credential a reference in

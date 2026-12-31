@@ -46,6 +46,12 @@
           litellm_mcp_server_env: "{{ litellm__mcp_full_env }}"
           litellm_mcp_advertised_versions: "{{ litellm__mcp_full_versions }}"
           litellm_mcp_context7_enabled: true
+      - name: refuses-pool-env-collision
+        expect: "which the role itself writes into app.env"
+        args: ["-vvv"]
+        absent: "molecule-env-value"
+        vars:
+          litellm_mcp_server_env: {ANTHROPIC_EXTRA_API_KEY_1: "molecule-env-value"}
       # ---- shape ----
       - name: refuses-servers-given-as-null
         expect: "litellm_mcp_servers must be a mapping of server name to a mapping of settings. It was given with no value (null)"

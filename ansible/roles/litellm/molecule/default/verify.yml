@@ -10,17 +10,16 @@
     - vars/mcp_vars.yml
   vars:
     litellm__render_root: /tmp/molecule-litellm
-    # sha256 of what the role rendered for the full/ and minimal/ variants at the commit BEFORE
-    # litellm_mcp_servers, litellm_mcp_server_env and litellm_mcp_advertised_versions existed
-    # (richard_lynch.services 2.15.0). Both variants leave the three at their defaults, so the
-    # same bytes now is the proof that the defaults change nothing in config.yaml or app.env.
-    # A deliberate change to either template changes these: render the variants (molecule
-    # converge) and record the new sums in the commit that makes the change.
-    litellm__pre_mcp_sha256:
-      full/config.yaml: 79253c23d01b16c6f20f0eec2ceae998be57ecfecdc2ceeda730f2dca1d39a4c
-      full/app.env: f69fa9c820ff97a803bb41ec0d954298ef816d9335bd587409c27c30c4291b71
-      minimal/config.yaml: e77f7df946dca929040d9f7ee4429c2d8309a19c25e3e770db9ae808db765b52
-      minimal/app.env: 21cfd5b491ebca01be95e8ab1f7a17e8d61a0a1d8b36cb749470e3f805dcc168
+    # sha256 of what the full/ and minimal/ variants render. Both leave every optional MCP and key
+    # pool setting at its default, so the same bytes prove that a default adds nothing to
+    # config.yaml or app.env. A deliberate change to either template changes these: render the
+    # variants (molecule converge) and record the new sums in the commit that makes the change.
+    # Last change: comments only, compared line by line with release 1.3.0.
+    litellm__default_sha256:
+      full/config.yaml: 9405208ea4a0f68e0da2266766116f981d0cc895b2bfc792603cda77e338ce7c
+      full/app.env: 05b04711ddf5b73ec0d7a3ebd1e020318172fbdb41e296140290190e7327d751
+      minimal/config.yaml: 8537e431e1e42aa94bafed4afb430a6d1de44fdcc048af6fcd600ec104d680f7
+      minimal/app.env: e896f209ef805b51fef8478e4ca3fcb3f2832fc9cec4ccbaa86b7c914409dafa
   tasks:
     - name: Slurp every rendered artifact
       ansible.builtin.slurp:
@@ -78,7 +77,7 @@
           behaviour under you on the next pull.
 
     # ---- the services, the network, the port maps --------------------------------
-    - name: The compose project must declare all three services on the external network
+    - name: The compose project must declare all four services on the external network
       ansible.builtin.assert:
         that:
           - (litellm__full_compose | from_yaml).services.keys() | sort
@@ -515,24 +514,24 @@
         fail_msg: "Replace case: {{ litellm__owui_replace.merged.OPENAI_API_CONFIGS }}"
 
     # ---- MCP servers declared in config.yaml (variants rendered by converge.yml) ------------
-    - name: Checksum the variants that leave the MCP variables at their defaults
+    - name: Checksum the variants that leave the optional settings at their defaults
       ansible.builtin.stat:
         path: "{{ litellm__render_root }}/{{ item }}"
         checksum_algorithm: sha256
-      loop: "{{ litellm__pre_mcp_sha256.keys() | list }}"
-      register: litellm__pre_mcp
+      loop: "{{ litellm__default_sha256.keys() | list }}"
+      register: litellm__default_sums
 
-    - name: With the MCP variables at their defaults, config.yaml and app.env are byte-identical to before
+    - name: With the optional settings at their defaults, config.yaml and app.env are the recorded bytes
       ansible.builtin.assert:
         that:
-          - item.stat.checksum == litellm__pre_mcp_sha256[item.item]
+          - item.stat.checksum == litellm__default_sha256[item.item]
         fail_msg: >-
-          {{ item.item }} is not the bytes the role rendered before the MCP variables existed
-          (sha256 {{ item.stat.checksum }}, expected {{ litellm__pre_mcp_sha256[item.item] }}). Either a
+          {{ item.item }} is not the recorded bytes
+          (sha256 {{ item.stat.checksum }}, expected {{ litellm__default_sha256[item.item] }}). Either a
           default now renders something, or the template was changed on purpose and the sums in
           this file were not updated with it.
         quiet: true
-      loop: "{{ litellm__pre_mcp.results }}"
+      loop: "{{ litellm__default_sums.results }}"
       loop_control: {label: "{{ item.item }}"}
 
     - name: Read the MCP variants
@@ -637,6 +636,12 @@
           and absent when the variable is unset. Got:
           {{ (litellm__mcp_config | from_yaml).general_settings.mcp_advertised_versions | default('ABSENT') }}
 
+    - name: Without extra keys no retry policy is set
+      ansible.builtin.assert:
+        that:
+          - "'retry_policy' not in (lookup('ansible.builtin.file', litellm__render_root ~ '/minimal/config.yaml') | from_yaml).router_settings"
+        quiet: true
+
     - name: Clean up the render root
       ansible.builtin.file:
         path: "{{ litellm__render_root }}"
@@ -647,3 +652,6 @@
 
 - name: Verify - the MCP servers gate, one nested run per case
   ansible.builtin.import_playbook: mcp_gate_cases.yml
+
+- name: Verify Anthropic pool cases
+  ansible.builtin.import_playbook: pool_cases.yml

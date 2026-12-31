@@ -2,7 +2,7 @@
 # CHANGELOG.md section) to release; a push to main with an unreleased version publishes it.
 namespace: richard_lynch
 name: litellm
-version: 1.3.0
+version: 1.4.0
 readme: README.md
 authors:
   - "code-is-magic"
@@ -36,6 +36,7 @@ build_ignore:
   - devkit.toml
   - tests/boot
   - roles/*/tests/boot
+  - roles/*/tests/pool
   - roles/*/molecule
   - stack.mk
   - PURPOSE.md

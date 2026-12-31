@@ -1,0 +1,9 @@
+---
+- name: Probe the pool gate
+  hosts: localhost
+  gather_facts: false
+  vars:
+    litellm__role_path: "{{ playbook_dir }}/../.."
+  tasks:
+    - name: Include the role's pool gate
+      ansible.builtin.include_tasks: "{{ litellm__role_path }}/tasks/_anthropic_pool_gate.yml"

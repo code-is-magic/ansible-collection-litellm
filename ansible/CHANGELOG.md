@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-31
+
+### Added
+
+- Callers can pool Anthropic keys and select router pre-call checks, with retries for capped
+  organizations ([issue 21](https://github.com/code-is-magic/ansible-collection-litellm/issues/21)).
+  Rendered file comments also changed, so the first converge restarts the stack.
+
 ## [1.3.0] - 2026-12-31
 
 ### Added
