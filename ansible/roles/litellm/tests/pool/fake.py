@@ -21,6 +21,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def refuse(self, message):
+        self.output(400, {"type": "error", "error": {"type": "invalid_request_error", "message": message}})
+
     def do_GET(self):
         self.output(200, dict(hits))
 
@@ -35,12 +38,16 @@ class Handler(BaseHTTPRequestHandler):
         key = self.headers.get("x-api-key", "?")
         hits[key] += 1
         if key in capped:
-            self.output(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."}})
+            self.refuse("You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.")
             return
         if "BAD" in json.dumps(body["messages"]):
-            self.output(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "messages: malformed marker"}})
+            self.refuse("messages: malformed marker")
             return
-        message = {"id": "m", "type": "message", "role": "assistant", "model": body["model"], "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "stop_sequence": None, "usage": {"input_tokens": 3, "output_tokens": 1}}
+        message = {
+            "id": "m", "type": "message", "role": "assistant", "model": body["model"],
+            "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "stop_sequence": None,
+            "usage": {"input_tokens": 3, "output_tokens": 1},
+        }
         if not body.get("stream"):
             self.output(200, message)
             return

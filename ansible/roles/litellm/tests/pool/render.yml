@@ -4,6 +4,8 @@
   gather_facts: false
   vars_files:
     - ../../defaults/main.yml
+  vars:
+    litellm__role_path: "{{ playbook_dir }}/../.."
   tasks:
     # Block variables: a play's own would lose to vars_files, which holds the role's defaults.
     - name: Render with one extra key
@@ -24,7 +26,7 @@
       block:
         - name: Render role templates
           ansible.builtin.template:
-            src: "../../templates/{{ item }}.j2"
+            src: "{{ litellm__role_path }}/templates/{{ item }}.j2"
             dest: "{{ litellm__output }}/{{ item }}"
             mode: "0644"
           loop: [config.yaml, app.env, postgres.env]

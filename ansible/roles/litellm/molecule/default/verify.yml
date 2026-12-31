@@ -636,6 +636,12 @@
           and absent when the variable is unset. Got:
           {{ (litellm__mcp_config | from_yaml).general_settings.mcp_advertised_versions | default('ABSENT') }}
 
+    - name: Without extra keys no retry policy is set
+      ansible.builtin.assert:
+        that:
+          - "'retry_policy' not in (lookup('ansible.builtin.file', litellm__render_root ~ '/minimal/config.yaml') | from_yaml).router_settings"
+        quiet: true
+
     - name: Clean up the render root
       ansible.builtin.file:
         path: "{{ litellm__render_root }}"

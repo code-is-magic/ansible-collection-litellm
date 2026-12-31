@@ -42,6 +42,21 @@
     fail_msg: Extra Anthropic key at position 1 requires litellm_anthropic_api_key.
     quiet: true
 
+- name: HARD GATE — an alias that several Anthropic keys share must not set its own deployment id
+  vars:
+    # LiteLLM tells deployments apart by this id, so with one id for all it could not try another key.
+    _with_id: >-
+      {{ litellm_model_aliases | default([]) | selectattr('model', 'defined') | selectattr('model', 'match', 'anthropic/')
+         | selectattr('model_info', 'defined') | selectattr('model_info.id', 'defined')
+         | map(attribute='name') | list }}
+  ansible.builtin.assert:
+    that:
+      - litellm_anthropic_extra_api_keys | length == 0 or _with_id | length == 0
+    fail_msg: >-
+      litellm_model_aliases: {{ _with_id }} set model_info.id. With litellm_anthropic_extra_api_keys
+      each has several deployments, which LiteLLM can only tell apart by different ids. Leave the id out.
+    quiet: true
+
 - name: Load LiteLLM v1.112.2 optional pre-call check names
   ansible.builtin.include_vars: "{{ litellm__role_path | default(role_path) }}/vars/optional_pre_call_checks.yml"
 

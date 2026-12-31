@@ -1,5 +1,4 @@
 """Exercise the rendered router against a local Anthropic stand-in, without internet."""
-import collections
 import json
 import logging
 import subprocess
@@ -42,37 +41,52 @@ def names(annotation):
 def start(config):
     with open(LOG, "w", encoding="utf-8") as log:
         process = subprocess.Popen(["litellm", "--config", config, "--port", "4000"], stdout=log, stderr=subprocess.STDOUT)
-    for _ in range(180):
+    for attempt in range(180):  # one a second
         if process.poll() is not None:
             raise RuntimeError("LiteLLM exited before becoming ready:\n" + log_tail())
         try:
             if request("http://127.0.0.1:4000/health/liveliness")[0] == 200:
                 return process
         except OSError as error:
-            logging.debug("Proxy not ready: %s", error)
+            logging.debug("Proxy not ready, attempt %s: %s", attempt, error)
         time.sleep(1)
     process.terminate()
     raise RuntimeError("LiteLLM did not become ready within 180 seconds:\n" + log_tail())
 
 
+def answer(path, stream, text):
+    """The assistant's text of a complete answer; raises when the answer is an error or cut off."""
+    if not stream:
+        reply = json.loads(text)
+        return reply["content"][0]["text"] if path == "/v1/messages" else reply["choices"][0]["message"]["content"]
+    data = [line[6:] for line in text.splitlines() if line.startswith("data: ")]
+    ended = data[-1] == "[DONE]"
+    events = [json.loads(item) for item in data if item != "[DONE]"]
+    require(not any("error" in event for event in events), f"Error inside a stream of {path}: {text[-500:]}")
+    if path == "/v1/messages":
+        require(events[-1]["type"] == "message_stop", f"Stream of {path} was cut off: {text[-500:]}")
+        return "".join(event["delta"].get("text", "") for event in events if event["type"] == "content_block_delta")
+    require(ended, f"Stream of {path} was cut off: {text[-500:]}")
+    return "".join(choice["delta"].get("content") or "" for event in events for choice in event["choices"])
+
+
 def run_case(capped, path, model, stream, count, text="hi", cached=False):
     upstream = "http://127.0.0.1:9100"
     request(upstream + "/_set", capped)
-    statuses = collections.Counter()
     last = ""
-    for _ in range(count):
+    for number in range(count):
         body = {"model": model, "max_tokens": 5, "stream": stream, "messages": [{"role": "user", "content": text}]}
         if cached:
             # More than 1024 tokens and an explicit Anthropic cache breakpoint.
             body["system"] = [{"type": "text", "text": "cacheable words " * 2000, "cache_control": {"type": "ephemeral"}}]
         status, last = request("http://127.0.0.1:4000" + path, body, {"Authorization": "Bearer sk-pool-test"})
-        statuses[status] += 1
-        if not capped and text != "BAD":
-            require(status == 200 and "ok" in last, f"Unexpected response in {path}, {model}, stream={stream}: {status}")
-        elif len(capped) == 1:
-            require(status == 200 and "ok" in last and "usage limits" not in last, f"Capped-key failover failed: {path}, {model}, stream={stream}")
+        where = f"{path}, {model}, stream={stream}, capped={capped}, number {number}: {status} {last[-500:]}"
+        if len(capped) == 2 or text == "BAD":
+            require(status == 400, f"Expected a refusal in {where}")
+        else:
+            require(status == 200 and answer(path, stream, last) == "ok", f"Expected an answer in {where}")
     hits = json.loads(request(upstream + "/")[1])
-    return statuses, hits, last
+    return hits, last
 
 
 def main():
@@ -87,18 +101,18 @@ def main():
     try:
         proxy = start("/render/config.yaml")
         for model in ("cheap", "anthropic/claude-haiku-5-5"):
-            _, hits, _ = run_case([], "/v1/chat/completions", model, False, 100)
+            hits = run_case([], "/v1/chat/completions", model, False, 100)[0]
             # P(one key receives fewer than 15 of 100 fair independent choices) < 2e-13.
             require(hits.get("k1", 0) >= 15 and hits.get("k2", 0) >= 15, f"Load was not shared for {model}: {hits}")
             for path in ("/v1/chat/completions", "/v1/messages"):
                 for stream in (False, True):
                     for capped in (["k1"], ["k2"]):
-                        _, hits, _ = run_case(capped, path, model, stream, 30)
+                        hits = run_case(capped, path, model, stream, 30)[0]
                         require(sum(hits.values()) >= 30 and hits.get(capped[0], 0) > 0, f"No failover observed: {hits}")
         for path in ("/v1/chat/completions", "/v1/messages"):
-            _, hits, body = run_case(["k1", "k2"], path, "cheap", False, 1)
+            hits, body = run_case(["k1", "k2"], path, "cheap", False, 1)
             require("usage limits" in body and hits.get("k1") == 1 and hits.get("k2") == 1, f"All-capped result or counts wrong: {hits}")
-            _, hits, body = run_case([], path, "cheap", False, 1, text="BAD")
+            hits, body = run_case([], path, "cheap", False, 1, text="BAD")
             require("malformed marker" in body and hits.get("k1") == 1 and hits.get("k2") == 1, f"Malformed result or counts wrong: {hits}")
         proxy.terminate()
         proxy.wait(timeout=30)
@@ -106,7 +120,7 @@ def main():
         # The router remembers the deployment after it has answered, so the first few may still move.
         run_case([], "/v1/messages", "cheap", False, 3, cached=True)
         time.sleep(2)
-        _, hits, _ = run_case([], "/v1/messages", "cheap", False, 30, cached=True)
+        hits = run_case([], "/v1/messages", "cheap", False, 30, cached=True)[0]
         # By chance alone all 30 would meet one key in 2 of 1,000,000,000 runs.
         require(len(hits) == 1 and sum(hits.values()) == 30, f"Cached prompt changed deployment: {hits}")
         print("Pool proxy tests passed")

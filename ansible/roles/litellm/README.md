@@ -101,6 +101,8 @@ litellm_optional_pre_call_checks: [prompt_caching]
 ```
 
 Each extra key must be a nonempty, distinct string and differ from the primary key.
+An Anthropic alias must then not set `model_info.id`: its deployments would share one
+id, and LiteLLM could not tell the capped one from the other.
 `litellm_optional_pre_call_checks` is unset by default and accepts only the checks
 supported by LiteLLM v1.112.2: `prompt_caching`, `router_budget_limiting`,
 `responses_api_deployment_check`, `deployment_affinity`, `session_affinity`,
@@ -625,7 +627,7 @@ no `litellm_version` field.
 ## Testing
 
 Run `roles/litellm/tests/pool/run.sh` from `ansible/` to render the role templates
-and exercise Anthropic routing against an offline stand-in in both the role’s default
+and exercise Anthropic routing against an offline stand-in in both the role's default
 image and LiteLLM v1.112.2, the version used for the retry measurements.
 
 `tests/boot` renders the files with the role, starts the gateway and Postgres in
@@ -646,9 +648,9 @@ declared MCP servers with and without the Context7 shim — and asserts structur
   secret in a file that lands `0640` on the host
 - `app.env` exports exactly the configured providers
 - with `litellm_mcp_servers`, `litellm_mcp_server_env` and
-  `litellm_mcp_advertised_versions` left at their defaults, `config.yaml` and
-  `app.env` are **byte-identical** to what the role rendered before those
-  variables existed (their sha256 is pinned in `verify.yml`)
+  `litellm_mcp_advertised_versions` left at their defaults and no extra Anthropic
+  key, `config.yaml` and `app.env` are the bytes whose sha256 is pinned in
+  `verify.yml`, so an optional setting cannot add anything by default
 - declared MCP servers render whole and typed (`protocol_version` a string,
   booleans and numbers as such, `server_id` as given), in **one** `mcp_servers`
   block with the Context7 shim's server, with every credential a reference in
