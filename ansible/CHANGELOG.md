@@ -14,8 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - It adds a key, changes one only in a declared field (models, budget, rate limits, expiry,
     routes), and removes one that is declared absent. Keys it is not told of are never touched.
   - It refuses, with nothing written, an alias that is there with another value, a value that is
-    there under another alias, a blocked key, and a key without a list of models: a key for every
-    model is declared with `all_models`.
+    there under another alias, a blocked key, a key that can get models that are not declared from
+    an access group, a team or a `config` of its own, and a key without a list of models: a key for
+    every model is declared with `all_models`.
   - A new value is a rotation, asked for by alias in `virtual_keys_rotate`. The key is deleted and
     added again, since LiteLLM regenerates a key only with an Enterprise licence.
   - It reads each key back, and proves with the key itself that each declared model is let through,

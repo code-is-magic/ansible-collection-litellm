@@ -379,19 +379,21 @@ class Gateway:
         self._add(UPDATE, dict(changes, key=token))
 
     def _asked_with(self, key, method, path, body=None):
-        """The gateway's answer to ``key``: its ``status`` (None when there was none) and the
-        ``kind`` of error it names (None when it names none)."""
+        """The gateway's answer to ``key``: its ``status`` (None when there was none), the ``kind``
+        of error it names and what it ``said`` of it (None and nothing when it names none). What it
+        said is to be judged and never repeated: it can hold what it was asked with."""
         try:
             status, text = self._ask(
                 method, path, {"Authorization": "Bearer %s" % key}, body
             )
         except GatewayError:
-            return {"status": None, "kind": None}
+            return {"status": None, "kind": None, "said": ""}
         try:
-            kind = json.loads(text)["error"]["type"]
+            error = json.loads(text)["error"]
+            kind, said = error["type"], str(error["message"])
         except (*UNREADABLE, LookupError, TypeError):
-            kind = None
-        return {"status": status, "kind": kind}
+            kind, said = None, ""
+        return {"status": status, "kind": kind, "said": said}
 
     def ask_model(self, model, key):
         """The answer to ``key`` asking for ``model``: see the top of this file."""

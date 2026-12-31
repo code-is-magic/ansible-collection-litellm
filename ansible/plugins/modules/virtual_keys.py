@@ -19,8 +19,9 @@ description:
   - It changes a key only in a field the declaration names. What a key holds beside that is left
     alone and shown in the report.
   - It refuses, before it writes anything, when an alias is there with another value than the one
-    given, when the value is there under another alias, and when the key is blocked. One refusal
-    stops the whole run.
+    given, when the value is there under another alias, when the key is blocked, and when the key
+    can get models that are not declared from an access group that names models, a team or a
+    C(config) of its own. One refusal stops the whole run.
   - A new value for an alias is a rotation, which O(rotate) asks for by name. The key is deleted and
     added again, because the gateway gives an existing key a new value only with an Enterprise
     licence.
@@ -230,7 +231,7 @@ HIDDEN = "[hidden]"
 # What a key looks like, and its id: the gateway makes that from the value (its SHA-256). Nothing
 # of either shape leaves the module, whoever's it is and wherever the gateway put it.
 LIKE_A_KEY = re.compile(
-    r"(?<![\w-])sk-[\w-]{13,}|(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])"
+    r"(?<![\w-])%s|(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])" % key_plan.KEY
 )
 LOOKED = "Only looked (check mode): nothing was written, and nothing was proved."
 UNCHECKED = (
@@ -318,7 +319,15 @@ class Run:
 
     def look(self):
         """What the gateway holds now for each declared key, and what is still to be done."""
-        plan = key_plan.plan(self.keys, self.values, self.rotate, self.gateway.keys())
+        rows = self.gateway.keys()
+        present = {key["alias"] for key in self.keys if key["state"] == "present"}
+        grouped = [
+            row
+            for row in rows
+            if row.get("key_alias") in present and row.get("access_group_ids")
+        ]
+        groups = self.gateway.groups() if grouped else []
+        plan = key_plan.plan(self.keys, self.values, self.rotate, rows, groups)
         self.result["held"] = [held for _key, held in plan["held"]]
         plan["report"] = [key_plan.line(key, held) for key, held in plan["held"]]
         return plan

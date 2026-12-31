@@ -17,6 +17,9 @@ import secrets
 import pytest
 from ansible.module_utils.testing import patch_module_args
 from ansible_collections.richard_lynch.litellm.plugins.module_utils import key_plan
+from ansible_collections.richard_lynch.litellm.plugins.module_utils.gateway import (
+    Gateway,
+)
 from ansible_collections.richard_lynch.litellm.plugins.modules import virtual_keys
 
 HASH_SHAPED = re.compile(r"[0-9A-Fa-f]{64}")
@@ -122,6 +125,8 @@ def test_read_back_shows_models_limits_and_whether_it_is_blocked(stand_in, kit):
     [row] = mine(stand_in.state)
     row.update(tpm_limit=7, access_group_ids=["id-of-everyone"])
     result = carried_out(stand_in, kit)
+    # A group that names no model, such as one of config_mcp, takes nothing from the proof.
+    assert (result["failure"], result["proved"]) == ("", True)
     assert result["held"] == [
         {
             "alias": "client-a",
@@ -130,12 +135,12 @@ def test_read_back_shows_models_limits_and_whether_it_is_blocked(stand_in, kit):
             "every_model": False,
             "limits": {"tpm_limit": 7, "rpm_limit": 60},
             "blocked": False,
-            "beside": ["access groups, which can add models"],
+            "beside": ["access groups"],
         }
     ]
     assert result["report"][0] == (
         "key client-a: there; models embedding-model, small-model; tpm_limit 7 (not declared);"
-        " rpm_limit 60; not blocked; it also has access groups, which can add models"
+        " rpm_limit 60; not blocked; it also has access groups"
     )
 
 
@@ -333,7 +338,10 @@ def test_all_models_is_sent_by_name_and_never_as_an_empty_list(stand_in, kit):
     [
         ({"keeps_of_key": {"rpm_limit": 1}}, "rpm_limit from 1 to 60"),
         ({"keeps_of_key": {"models": []}}, "models from none to"),
-        ({"keeps_of_key": {"key": OTHER}}, "it is there with another value"),
+        (
+            {"keeps_of_key": {"key": OTHER}},
+            "key client-a: it is there with another value",
+        ),
         ({"shows_of_key": {"models": "small-model"}}, "does not show it as it has to"),
         ({"shows_of_key": {"blocked": "no"}}, "does not show it as it has to: blocked"),
     ],
@@ -392,10 +400,66 @@ def test_proof_fails_when_the_key_may_call_a_model_that_is_not_declared(
     ]
 
 
+@pytest.mark.parametrize(
+    ("has", "source"),
+    [
+        ({"access_group_ids": ["id-of-more"]}, "the access group more-models"),
+        ({"team_id": "team-1"}, "its team team-1"),
+        ({"config": {"model_list": []}}, "a config of its own"),
+    ],
+)
+def test_proof_fails_when_the_key_gets_a_model_from_beside_its_list(
+    stand_in, kit, has, source
+):
+    state = stand_in.state
+    group = {"access_group_id": "id-of-more", "access_group_name": "more-models"}
+    state.groups.append(dict(state.groups[0], access_model_names=["extra"], **group))
+    state.teams["team-1"] = {"model_aliases": {"extra": "large-model"}}
+    assert carried_out(stand_in, kit)["failure"] == ""
+    mine(state)[0].update(has)
+    before = copy.deepcopy(state.keys)
+    # The key may call a model that is neither declared nor one the proof asks for.
+    assert Gateway(stand_in.url, kit.MASTER).ask_model("extra", VALUE)["status"] == 200
+    for check in (True, False):
+        result = carried_out(stand_in, kit, declared(rpm_limit=30), check=check)
+        assert result["proved"] is False
+        assert result["problems"] == [
+            "key client-a: it can get models that are not declared from %s; take the key out of"
+            " that in the gateway" % source
+        ]
+        assert (written(state), state.keys) == ([], before)
+
+
+def test_proof_fails_when_a_group_of_the_key_is_not_listed(stand_in, kit):
+    carried_out(stand_in, kit)
+    mine(stand_in.state)[0]["access_group_ids"] = ["id-of-nothing"]
+    result = carried_out(stand_in, kit)
+    assert "id-of-nothing, which the gateway does not list" in result["failure"]
+
+
 def test_proof_fails_when_the_key_reaches_an_admin_route(stand_in, kit):
     stand_in.state.lets_admin = True
     result = carried_out(stand_in, kit)
     assert result["problems"] == ["key client-a reaches an admin route"]
+
+
+@pytest.mark.parametrize(
+    ("status", "answer"),
+    [
+        (401, ""),
+        (401, "<html>Sign in</html>"),
+        (401, {"error": {"type": "auth_error", "message": "Authentication Error"}}),
+        (403, {"error": {"type": "key_model_access_denied", "message": "no"}}),
+        (500, {"error": {"type": "auth_error", "message": "Only proxy admin can be"}}),
+    ],
+)
+def test_proof_fails_on_an_admin_answer_that_shows_nothing(
+    stand_in, kit, status, answer
+):
+    stand_in.state.says_to_admin = (status, answer)
+    result = carried_out(stand_in, kit)
+    assert "an admin route could not be judged (HTTP %d)" % status in result["failure"]
+    assert result["proved"] is False
 
 
 @pytest.mark.parametrize(
@@ -419,6 +483,19 @@ def test_values_a_gateway_that_gives_a_value_back_as_a_name_does_not_get_it_said
     stand_in.state.shows_of_key = {"models": [VALUE, OTHER, key_plan.key_id(VALUE)]}
     result = carried_out(stand_in, kit)
     assert "[hidden]" in json.dumps(result)
+
+
+@pytest.mark.parametrize("field", ["models", "budget_duration"])
+def test_values_a_foreign_key_of_any_shape_does_not_get_said(stand_in, kit, field):
+    # Every sign a key may have, in short pieces, and nobody gave it to this run.
+    parts = [secrets.token_hex(3) for _each in range(6)]
+    foreign = "sk-%s.%s/%s+%s=%s~%s" % tuple(parts)
+    assert key_plan.VALUE.match(foreign)
+    shown = [foreign, "small-model"] if field == "models" else foreign
+    stand_in.state.shows_of_key = {field: shown}
+    said = json.dumps(carried_out(stand_in, kit, declared(budget_duration="30d")))
+    assert "[hidden]" in said
+    assert not [part for part in parts if part in said]
 
 
 def test_values_the_module_itself_prints_none(stand_in, kit, capsys):

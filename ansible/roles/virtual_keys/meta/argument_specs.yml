@@ -10,7 +10,8 @@ argument_specs:
         C(refused_models), and is refused one admin route.
       - It does not establish that a model answers, that a limit is enforced, or that the key is
         refused every model it is not declared. What a key holds beside the declaration is shown
-        and left alone.
+        and left alone. A key that can get other models from an access group, a team or a
+        C(config) of its own is refused.
       - It never makes up, prints, returns or stores the value of a key.
       - In check mode it sends no request that writes, reports what an apply would change, and
         proves nothing.

@@ -50,6 +50,12 @@ LiteLLM administrator credentials.
 
 Installing or configuring LiteLLM itself is not part of this collection.
 
+What a role is given, a master key or a key's value included, reaches the host as the arguments of
+its module, as with any Ansible module. With Ansible's default transport they are in a temporary
+file there while the task runs;
+[pipelining](https://docs.ansible.com/ansible/latest/reference_appendices/config.html#ansible-pipelining)
+avoids it.
+
 ## MCP servers that act as a person
 
 Some MCP servers act as a person (OAuth authorization code, such as a mail or a calendar server):

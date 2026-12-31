@@ -44,8 +44,10 @@ this collection depends on it:
   made, and nothing is written. ``/key/update`` changes the fields it is sent.
 - ``POST /utils/token_counter`` answers a key that may call the model, with no regard to whether the
   model is there, and refuses any other with 403 and ``key_model_access_denied``. A key without a
-  list of models may call every one. ``GET /budget/list`` is for admins: a key gets 401, or 403 when
-  its ``allowed_routes`` leave the route out. A blocked or expired key gets 401 everywhere.
+  list of models may call every one, and so may one with a ``config``. The models of its access
+  groups and the model aliases of its team come on top of its list. ``GET /budget/list`` is for
+  admins: a key gets 401, or 403 when its ``allowed_routes`` leave the route out, each in the real
+  one's words. A blocked or expired key gets 401 everywhere.
 - A server can be there "only in config": in the list under an id someone pinned, never added
   through the API (``State.configure``).
 
@@ -169,6 +171,7 @@ KEY_SHAPE = {
     "allowed_routes": [],
     "blocked": None,
     "user_id": None,
+    "config": {},
 }
 # The groups of routes that hold the route a count of tokens is asked at.
 MODEL_ROUTES = {"llm_api_routes", "openai_routes", "/utils/token_counter"}
@@ -267,6 +270,7 @@ class State:
         self.shows_of_key = {}  # what its list of keys shows of every key, whatever it has
         self.lets_call = set()  # models it lets every key call, whatever the key's list
         self.lets_admin = False  # whether a key may ask what only an admin may
+        self.says_to_admin = None  # (status, answer) to a key that asks that, instead of its own
 
     def writes(self):
         """The calls that were neither a GET nor a tools/list of a server."""
@@ -884,11 +888,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if routes and not routes & MODEL_ROUTES:
             return self.said(403, {"error": {"type": "auth_error", "message": value}})
         models = row.get("models") or []
+        team = self.state.teams.get(row["team_id"]) or {}
+        more = self.state.lets_call | set(team.get("model_aliases") or {})
+        for group in self.state.groups:
+            if group["access_group_id"] in row["access_group_ids"]:
+                more.update(group["access_model_names"])
         if (
             models
+            and not row.get("config")
             and "all-proxy-models" not in models
             and model not in models
-            and model not in self.state.lets_call
+            and model not in more
         ):
             denied = {"type": "key_model_access_denied", "message": "not for %s" % value}
             return self.said(403, {"error": denied})
@@ -899,8 +909,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         row = self.works(value)
         if row is not None and self.state.lets_admin:
             return self.said(200, [])
-        status = 403 if row is not None and row.get("allowed_routes") else 401
-        return self.said(status, {"error": {"type": "auth_error", "message": value}})
+        if self.state.says_to_admin:
+            return self.said(*self.state.says_to_admin)
+        status, words = 401, "Authentication Error, Invalid proxy server token passed"
+        if row is not None and row.get("allowed_routes"):
+            status, words = 403, "Virtual key is not allowed to call this route."
+        elif row is not None:
+            words = "Authentication Error, Only proxy admin can be used to generate, delete"
+        return self.said(
+            status, {"error": {"type": "auth_error", "message": "%s %s" % (words, value)}}
+        )
 
     def delete_keys(self, body):
         state = self.state

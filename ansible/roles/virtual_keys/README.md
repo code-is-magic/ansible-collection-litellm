@@ -99,8 +99,9 @@ key client-a is refused an admin route (HTTP 403)
 ```
 
 A line that begins `WRONG:` is a failure, and the play stops with every one of them in its message.
-`it also has ...` names what else the key holds that decides what it reaches: access groups (which
-can add models), permissions, a team or a user. The role does not declare those.
+`it also has ...` names what else the key holds that decides what it reaches: access groups,
+permissions, a team or a user. The role does not declare those, and [refuses](#when-it-refuses) a
+key that can get other models from them.
 
 What the module returned is in `virtual_keys_result`, which the role registers. It holds no value:
 `report`, `held` (the same as data, per key), `steps`, `problems`, `proved` and `failure`.
@@ -112,7 +113,9 @@ After a run that did not fail, for each present key:
 - The gateway holds a key with this alias and **your** value, and with every declared field.
 - The key is let through for each declared model, and refused a made-up model name and each of
   `refused_models`.
-- The key is refused one admin route (`GET /budget/list`).
+- The key is refused one admin route (`GET /budget/list`), in the words LiteLLM has for that.
+- Unless it is declared for every model: no access group of the key names a model, and the key has
+  no team and no `config` of its own.
 
 And for each absent key: the gateway lists no key with this alias.
 
@@ -121,8 +124,10 @@ It does **not** establish:
 - **That a model answers.** The proof asks for a count of tokens (`POST /utils/token_counter`). The
   gateway checks the key and the model as for a completion, then counts by itself: no model is
   called and nothing is billed. A declared name the gateway does not serve passes too.
-- **That the key is refused every other model.** Only the names asked are seen. A model an access
-  group, a team or a pattern adds is found when it is in `refused_models`.
+- **That the key is refused every other model.** Only the names asked are seen. What a declared
+  pattern or model access group covers is not listed. Nor does the gateway's list of keys show a
+  group it gives a key's user by a rule (`access_group_rules` in its settings). A model that comes
+  from either is found when it is in `refused_models`.
 - **That a limit is enforced.** The limits are read back, not run into.
 - **That every admin route is refused.** One is asked.
 - **Anything at all with `--check`.** It reads the list of keys and proves nothing.
@@ -136,11 +141,14 @@ Nothing is written for any key when one of these holds:
 | `it is there with another value than the one given` | Give the value the gateway has, or [rotate](#a-new-value). |
 | `its value is there already, under another alias or none` | Give each key a value of its own, or remove the other key. |
 | `it is blocked, and this does not unblock` | Somebody blocked it. Unblock it in the gateway, rotate it, or declare it absent. |
+| `it can get models that are not declared from ...` | The key has an access group that names models, a team (whose model aliases add models) or a `config` of its own. Take the key out of it in the gateway. An access group without models, such as one of `config_mcp`, is fine. |
 | `has no list of models` | Name the models, or declare `all_models`. |
 | `the gateway does not show it as it has to` | The gateway's answer is not what LiteLLM v1.112.2 gives. Look at its version. |
 
 A failure after something was written says what was done before it. Run the role again: it goes on
-from what is there. A gateway with several workers can answer the proof from a cache for a moment
+from what is there. Should the gateway store another value than it was sent, the run fails with
+`key <alias>: it is there with another value than the one given`, and that key stays: remove it in
+the gateway by its alias, or declare the alias absent for one run. A gateway with several workers can answer the proof from a cache for a moment
 after a change. If only the proof failed right after one, run it again.
 
 ## A new value

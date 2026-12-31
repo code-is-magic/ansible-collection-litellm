@@ -11,6 +11,10 @@ What it relies on, read from LiteLLM v1.112.2's source:
 - A key's expiry is given as a lifetime from now and kept as a moment.
 - A key without ``allowed_routes`` may ask every route that is open to a key at all.
 - Only an Enterprise licence gives an existing key a new value, so a rotation deletes and adds.
+- Beside a key's own list of models, three things on the key let it call more (``auth_checks.py``
+  and ``user_api_key_auth.py``): an access group that names models, a team (through its model
+  aliases, which the list of keys does not show) and a ``config`` of its own, with which its models
+  are not checked at all. A user, an organisation, a project and an agent only narrow.
 """
 
 from __future__ import annotations
@@ -29,8 +33,10 @@ EVERY_MODEL = "all-proxy-models"
 UNLIMITED = (EVERY_MODEL, "all-team-models")
 # A name no gateway serves: a key with a list of models must be refused it.
 NO_SUCH_MODEL = "a-model-that-no-key-is-declared"
-# The gateway takes a value of its caller's from 16 characters on.
-VALUE = re.compile(r"sk-[!-~]{13,}\Z")
+# What a key is, for a value that is given and for one that is hidden wherever it turns up. The
+# gateway takes a value of its caller's from 16 characters on.
+KEY = r"sk-[!-~]{13,}"
+VALUE = re.compile(KEY + r"\Z")
 PERIOD = re.compile(r"[1-9][0-9]{0,5}(s|m|h|d|w|mo)\Z")
 NUMBERS = ("max_budget", "tpm_limit", "rpm_limit", "max_parallel_requests")
 LIMITS = NUMBERS + ("budget_duration", "expires", "allowed_routes")
@@ -45,15 +51,22 @@ PROVABLE = (
 SAME_MOMENT = 300
 # What else a key can hold that decides what it reaches, and is not declared here.
 BESIDE = (
-    ("access_group_ids", "access groups, which can add models"),
+    ("access_group_ids", "access groups"),
     ("object_permission_id", "permissions of its own"),
     ("team_id", "a team"),
     ("user_id", "a user"),
 )
 OK = 200
 FORBIDDEN = 403
-DENIED = (401, FORBIDDEN)
 MODEL_DENIED = "key_model_access_denied"
+# How the gateway says that a key may not ask an admin's route (``route_checks.py``): to a key with
+# no list of routes, and to one whose list leaves the route out. The kind of error is the same for
+# a key that is blocked or not known, so the words decide.
+AUTH_ERROR = "auth_error"
+ADMIN_DENIED = {
+    401: "Only proxy admin can be used to",
+    FORBIDDEN: "Virtual key is not allowed to call this route",
+}
 
 
 def moment(text):
@@ -162,6 +175,9 @@ def unread(row):
         "allowed_routes": lambda value: value is None or _names(value),
         "budget_duration": lambda value: value is None or isinstance(value, str),
         "expires": lambda value: value is None or moment(value) is not None,
+        "access_group_ids": lambda value: value is None or _names(value),
+        "team_id": lambda value: value is None or isinstance(value, str),
+        "config": lambda value: value is None or isinstance(value, dict),
     }
     good.update(
         (name, lambda value: value is None or _number(value)) for name in NUMBERS
@@ -251,9 +267,28 @@ def line(key, held):
     return "key %s: there; %s" % (held["alias"], "; ".join(parts))
 
 
-def plan(keys, values, rotate, rows):
+def more_models(row, groups):
+    """What lets a listed key call models beside its own list, or may: see the top of this file.
+    ``groups`` is the gateway's list of access groups."""
+    listed = {
+        each.get("access_group_id"): each for each in groups if isinstance(each, dict)
+    }
+    for group_id in row["access_group_ids"] or []:
+        group = listed.get(group_id)
+        if group is None:
+            yield "the access group %s, which the gateway does not list" % group_id
+        elif group.get("access_model_names") != []:
+            yield "the access group %s" % (group.get("access_group_name") or group_id)
+    if row["team_id"]:
+        yield "its team %s" % row["team_id"]
+    if row["config"]:
+        yield "a config of its own"
+
+
+def plan(keys, values, rotate, rows, groups):
     """What an apply does for each declared key (``steps``), what the gateway holds for each
-    (``held``) and why the run must not go on (``refusals``). ``rows`` is the gateway's list."""
+    (``held``) and why the run must not go on (``refusals``). ``rows`` is the gateway's list of
+    keys, ``groups`` its list of access groups."""
     steps, held, refusals = [], [], []
     for key in keys:
         alias = key["alias"]
@@ -302,6 +337,11 @@ def plan(keys, values, rotate, rows):
                 )
         elif row["blocked"]:
             refusals.append("key %s: it is blocked, and this does not unblock" % alias)
+        elif not key["all_models"] and (more := list(more_models(row, groups))):
+            refusals.append(
+                "key %s: it can get models that are not declared from %s; take the key out of"
+                " that in the gateway" % (alias, ", ".join(more))
+            )
         else:
             changes = differences(key, row)
             if changes:
@@ -348,7 +388,8 @@ def judge_refused(alias, model, reply):
 
 
 def judge_admin(alias, reply):
-    if reply["status"] in DENIED:
+    words = ADMIN_DENIED.get(reply["status"])
+    if words and reply["kind"] == AUTH_ERROR and words in reply["said"]:
         return True, "key %s is refused an admin route (%s)" % (alias, _how(reply))
     if reply["status"] == OK:
         return False, "key %s reaches an admin route" % alias
