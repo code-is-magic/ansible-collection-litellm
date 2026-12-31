@@ -5,6 +5,7 @@ LiteLLM gateway roles for Ansible estates
 
 The collection `richard_lynch.litellm` is in [`ansible/`](ansible/README.md). Its roles:
 
+- [`litellm`](ansible/roles/litellm/README.md) deploys the gateway and its Compose stack.
 - [`config_mcp`](ansible/roles/config_mcp/README.md) registers MCP servers in a LiteLLM gateway and
   grants each to named keys.
 - For MCP servers that act as a person (OAuth authorization code):

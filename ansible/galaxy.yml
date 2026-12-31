@@ -2,13 +2,13 @@
 # CHANGELOG.md section) to release; a push to main with an unreleased version publishes it.
 namespace: richard_lynch
 name: litellm
-version: 1.2.0
+version: 1.3.0
 readme: README.md
 authors:
   - "code-is-magic"
 description: >-
-  LiteLLM gateway roles for Ansible estates: register MCP servers in a gateway and grant each to
-  named keys, additively, with a check mode that writes nothing and a proof of each grant. For MCP
+  LiteLLM gateway roles for Ansible estates: deploy a gateway with Docker Compose, and register MCP
+  servers in a gateway and grant each to named keys, additively, with a check mode that writes nothing and a proof of each grant. For MCP
   servers that act as a person: get a refresh token from that person's consent, check its account
   and scopes and seed it in the gateway, prove what each key reaches, and probe how an upstream
   refuses a call. Declare virtual keys with their models and limits, and prove with each key what it
@@ -17,11 +17,14 @@ license:
   - GPL-3.0-or-later
 tags:
   - infrastructure
+  - docker
   - litellm
   - mcp
   - gateway
   - oauth
-dependencies: {}
+dependencies:
+  community.docker: ">=4.0.0"
+  richard_lynch.common: ">=1.0.0,<2.0.0"
 repository: https://github.com/code-is-magic/ansible-collection-litellm
 documentation: https://github.com/code-is-magic/ansible-collection-litellm/blob/main/ansible/README.md
 homepage: https://github.com/code-is-magic/ansible-collection-litellm
@@ -30,6 +33,10 @@ build_ignore:
   - .gitignore
   - collection.py
   - dist
+  - devkit.toml
+  - tests/boot
+  - roles/*/tests/boot
+  - roles/*/molecule
   - stack.mk
   - PURPOSE.md
   - pyproject.toml

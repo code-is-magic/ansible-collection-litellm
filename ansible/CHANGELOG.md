@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-31
+
+### Added
+
+- `litellm`: the role that deploys the gateway and its Compose stack, moved from
+  `richard_lynch.services.service_litellm` 2.16.0
+  (https://github.com/code-is-magic/ansible-collection-litellm/issues/20). Its `litellm_*` settings
+  are unchanged, and it renders the same files.
+- The collection now depends on `community.docker` and `richard_lynch.common`, which that role uses.
+
 ## [1.2.0] - 2026-12-31
 
 ### Added
