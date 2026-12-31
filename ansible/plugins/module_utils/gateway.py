@@ -15,11 +15,20 @@ Four more are for the servers that act as a person (``mcp_oauth_seed``, ``mcp_oa
   value or by name, and no other. It is the only request here that deletes.
 - ``store_credential`` CHANGES what the gateway holds: it stores, or replaces, the upstream OAuth
   credential of one server for the user of the key it is asked with
-  (``POST /v1/mcp/server/{id}/oauth-user-credential``). It is the only request here that changes
-  a record that was there.
+  (``POST /v1/mcp/server/{id}/oauth-user-credential``).
 - ``credential_route`` asks the same route with an empty body. A gateway that refuses the key
   answers 401 or 403; one that wrongly admits it finds no credential in the body and refuses it
   as invalid before it stores anything. So it writes nothing, whoever asks.
+
+Three more are for the declared keys (``virtual_keys``), which also adds with ``mint_key`` and
+removes with ``delete_key``:
+
+- ``update_key`` CHANGES fields of one key (``POST /key/update``, with the master key).
+- ``ask_model`` asks, with a key of its own, for a count of tokens for a model
+  (``POST /utils/token_counter``). The gateway checks that the key may call the model as it does
+  for a completion, then counts by itself: no model is called and nothing is billed.
+- ``ask_admin`` asks, with a key of its own, for a list only an admin may read
+  (``GET /budget/list``).
 
 The gateway gives its keys and its teams in pages, by a place in the list and not from one picture
 of it. ``_every`` stops on every sign that the list changed while it was read. One change it cannot
@@ -56,6 +65,9 @@ ORGANISATION = "/organization/info"
 TOOLSETS = "/v1/mcp/toolset"
 MINT = "/key/generate"
 DELETE = "/key/delete"
+UPDATE = "/key/update"
+COUNT = "/utils/token_counter"
+ADMIN_ONLY = "/budget/list"
 CREDENTIAL = "/v1/mcp/server/%s/oauth-user-credential"
 # The most records the gateway gives in one page of its keys or its teams.
 PAGE = 100
@@ -361,6 +373,34 @@ class Gateway:
         The HTTP status of the answer: whether the key is gone is for the caller to prove."""
         body = {"keys": [value]} if value else {"key_aliases": [alias]}
         return self._admin("POST", DELETE, body)[0]
+
+    def update_key(self, token, changes):
+        """Change the fields ``changes`` names, and no other, of the key with the id ``token``."""
+        self._add(UPDATE, dict(changes, key=token))
+
+    def _asked_with(self, key, method, path, body=None):
+        """The gateway's answer to ``key``: its ``status`` (None when there was none) and the
+        ``kind`` of error it names (None when it names none)."""
+        try:
+            status, text = self._ask(
+                method, path, {"Authorization": "Bearer %s" % key}, body
+            )
+        except GatewayError:
+            return {"status": None, "kind": None}
+        try:
+            kind = json.loads(text)["error"]["type"]
+        except (*UNREADABLE, LookupError, TypeError):
+            kind = None
+        return {"status": status, "kind": kind}
+
+    def ask_model(self, model, key):
+        """The answer to ``key`` asking for ``model``: see the top of this file."""
+        body = {"model": model, "messages": [{"role": "user", "content": "x"}]}
+        return self._asked_with(key, "POST", COUNT, body)
+
+    def ask_admin(self, key):
+        """The answer to ``key`` asking for what only an admin may read."""
+        return self._asked_with(key, "GET", ADMIN_ONLY)
 
     def _credential(self, server_id, key, body):
         return self._ask(

@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: "code-is-magic"
+  description: Declare the virtual keys of a LiteLLM gateway with their models and limits.
+  license: GPL-3.0-or-later
+  min_ansible_version: "2.19"
+  platforms:
+    - name: Debian
+      versions:
+        - all
+  galaxy_tags: [litellm, gateway, keys]
+dependencies: []

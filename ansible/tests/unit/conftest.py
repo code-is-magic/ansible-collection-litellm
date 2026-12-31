@@ -40,6 +40,12 @@ this collection depends on it:
   401 to a key that is granted it and whose user has no credential stored.
 - ``/key/generate`` makes a key for a user, with a lifetime, ``allowed_routes`` and permissions of
   its own, and gives its value back once. ``/key/delete`` deletes keys by value or by name.
+  A key whose value the caller gives is kept with it. A value that is there already is answered as
+  made, and nothing is written. ``/key/update`` changes the fields it is sent.
+- ``POST /utils/token_counter`` answers a key that may call the model, with no regard to whether the
+  model is there, and refuses any other with 403 and ``key_model_access_denied``. A key without a
+  list of models may call every one. ``GET /budget/list`` is for admins: a key gets 401, or 403 when
+  its ``allowed_routes`` leave the route out. A blocked or expired key gets 401 everywhere.
 - A server can be there "only in config": in the list under an id someone pinned, never added
   through the API (``State.configure``).
 
@@ -58,6 +64,7 @@ here, so the same files run both ways.
 from __future__ import annotations
 
 import copy
+import datetime
 import hashlib
 import http.server
 import json
@@ -150,6 +157,21 @@ PERMISSION_SHAPE = {
     "agents": [],
     "blocked_tools": [],
 }
+# What the list of keys shows of every key, whatever it was made with.
+KEY_SHAPE = {
+    "models": [],
+    "max_budget": None,
+    "budget_duration": None,
+    "tpm_limit": None,
+    "rpm_limit": None,
+    "max_parallel_requests": None,
+    "expires": None,
+    "allowed_routes": [],
+    "blocked": None,
+    "user_id": None,
+}
+# The groups of routes that hold the route a count of tokens is asked at.
+MODEL_ROUTES = {"llm_api_routes", "openai_routes", "/utils/token_counter"}
 EVERYONE = dict(
     GROUP_SHAPE,
     access_group_id="id-of-everyone",
@@ -240,6 +262,11 @@ class State:
         self.keeps_deleted_keys = False  # a delete is answered 200 and deletes nothing
         self.holds_nothing = False  # a store is answered 200 and says no credential is held
         self.leaks = {}  # server name -> tools it lists beside the ones it is allowed
+        self.asked_to_update = []  # the body of every request to change a key
+        self.keeps_of_key = {}  # what it keeps of a new or changed key otherwise than it was sent
+        self.shows_of_key = {}  # what its list of keys shows of every key, whatever it has
+        self.lets_call = set()  # models it lets every key call, whatever the key's list
+        self.lets_admin = False  # whether a key may ask what only an admin may
 
     def writes(self):
         """The calls that were neither a GET nor a tools/list of a server."""
@@ -543,6 +570,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/mcp/"):
             return self.tools(path[len("/mcp/") :], body)
         bearer = self.headers.get("Authorization", "")
+        if (self.command, path) == ("POST", "/utils/token_counter"):
+            return self.count(bearer[len("Bearer ") :], body)
+        if path == "/budget/list" and bearer != "Bearer %s" % MASTER:
+            return self.budgets(bearer[len("Bearer ") :])
         route = CREDENTIAL_ROUTE.match(path)
         if route and self.command == "POST":
             return self.credential(route.group(1), bearer[len("Bearer ") :], body)
@@ -586,6 +617,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self.mint(body)
         if call == ("POST", "/key/delete"):
             return self.delete_keys(body)
+        if call == ("POST", "/key/update"):
+            return self.update_key(body)
         return self.said(405, {"error": "the stand-in knows no such call"})
 
     def paged(self, rows, asked, size, field, counted):
@@ -629,7 +662,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         for token in sorted(state.keys):
             if state.lists is not None and token not in state.lists:
                 continue
-            row = dict(state.keys[token], token=token)
+            row = dict(copy.deepcopy(KEY_SHAPE), **state.keys[token])
+            row.update(state.shows_of_key, token=token)
             if "key permissions" in state.hides:
                 row.pop("object_permission", None)
             if "key permission ids" in state.hides:
@@ -789,7 +823,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         alias = body.get("key_alias")
         if [each for each in state.keys.values() if each["key_alias"] == alias]:
             return self.said(400, {"error": "a key of that name exists"})
-        value = MINTED % (len(state.minted) + 1)
+        value = body.get("key") or MINTED % (len(state.minted) + 1)
+        if hashlib.sha256(value.encode()).hexdigest() in state.keys:
+            return self.said(200, {"key": value, "key_alias": alias})
+        if "key" in state.keeps_of_key:
+            value = state.keeps_of_key["key"]
         state.minted.append(value)
         row = state.key(
             alias,
@@ -800,12 +838,69 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             duration=body.get("duration"),
             metadata=body.get("metadata") or {},
         )
+        self.keep(row, body)
         if body.get("object_permission"):
             state.permit(row, **body["object_permission"])
         token = hashlib.sha256(value.encode()).hexdigest()
         return self.said(
             200, {"key": value, "token": token, "key_alias": alias, "key_name": value}
         )
+
+    def keep(self, row, body):
+        """Put the limits of ``body`` in the record of a key, an expiry as the moment it means."""
+        row.update((name, body[name]) for name in KEY_SHAPE if name in body)
+        if re.match(r"[0-9]+s\Z", body.get("duration") or ""):
+            lifetime = datetime.timedelta(seconds=int(body["duration"][:-1]))
+            until = datetime.datetime.now(datetime.timezone.utc) + lifetime
+            row["expires"] = until.isoformat()
+        kept = self.state.keeps_of_key
+        row.update((name, kept[name]) for name in KEY_SHAPE if name in kept)
+
+    def update_key(self, body):
+        self.state.asked_to_update.append(body)
+        row = self.state.keys.get(body["key"])
+        if row is None:
+            return self.said(404, {"error": "no such key: %s" % body["key"]})
+        self.keep(row, body)
+        return self.said(200, dict(row, key=body["key"]))
+
+    def works(self, value):
+        """The record of the key ``value``, or None when a gateway would not know it as valid."""
+        row = self.state.keys.get(hashlib.sha256(value.encode()).hexdigest())
+        if row is None or row.get("blocked"):
+            return None
+        until = row.get("expires")
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if until and datetime.datetime.fromisoformat(until) <= now:
+            return None
+        return row
+
+    def count(self, value, body):
+        """A count of tokens for a model, asked with the key ``value``."""
+        row, model = self.works(value), body["model"]
+        if row is None:
+            return self.said(401, {"error": {"type": "auth_error", "message": value}})
+        routes = set(row.get("allowed_routes") or [])
+        if routes and not routes & MODEL_ROUTES:
+            return self.said(403, {"error": {"type": "auth_error", "message": value}})
+        models = row.get("models") or []
+        if (
+            models
+            and "all-proxy-models" not in models
+            and model not in models
+            and model not in self.state.lets_call
+        ):
+            denied = {"type": "key_model_access_denied", "message": "not for %s" % value}
+            return self.said(403, {"error": denied})
+        return self.said(200, {"total_tokens": 1, "request_model": model})
+
+    def budgets(self, value):
+        """What only an admin may read, asked with the key ``value``."""
+        row = self.works(value)
+        if row is not None and self.state.lets_admin:
+            return self.said(200, [])
+        status = 403 if row is not None and row.get("allowed_routes") else 401
+        return self.said(status, {"error": {"type": "auth_error", "message": value}})
 
     def delete_keys(self, body):
         state = self.state

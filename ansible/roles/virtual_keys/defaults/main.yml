@@ -1,0 +1,13 @@
+---
+# The gateway's address, its master key, the keys and their values have no default: the caller
+# gives each (meta/argument_specs.yml).
+
+# The aliases whose value this run replaces by the one given. Give it for one run (-e), and do not
+# keep it in the declaration.
+virtual_keys_rotate: []
+
+# Seconds to wait for each answer of the gateway.
+virtual_keys_timeout: 30
+
+# Whether the gateway's certificate is checked, when its address is https://.
+virtual_keys_validate_certs: true
