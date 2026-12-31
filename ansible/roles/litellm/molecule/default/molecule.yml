@@ -16,5 +16,5 @@ scenario:
   # This costs nothing real here, because this scenario renders templates and never converges the
   # role: `tasks/main.yml`'s own idempotence (deployment_config's change detection, compose
   # `recreate: auto`, and the restart gated on a genuine config change) is not exercised by a
-  # render-only scenario either way. It is asserted on the live host by the role's own read-backs.
+  # render-only scenario either way. tests/boot converges twice and requires changed=0.
   test_sequence: [syntax, converge, verify]

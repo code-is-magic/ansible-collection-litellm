@@ -60,17 +60,16 @@ litellm_brave_search_api_key: ""
 litellm_brave_search_tool_name: "brave-search"
 
 # ---- MCP gateway (DEPRECATED shim, removed in richard_lynch.litellm 2.0.0) -------------------------------------
-# MCP servers are registered in the gateway's DATABASE (admin API, or the BerriAI/litellm OpenTofu
-# provider), not in config.yaml: a database server can carry write-only credentials and per-key
-# access groups, which the config file cannot. This flag keeps the one server the role used to
-# render (hosted Context7, HTTP, no credential) for one release, so a caller can move it first.
+# This flag keeps the one server the role used to render (hosted Context7, HTTP, no credential), so a
+# caller can move it first: to litellm_mcp_servers below, or to the gateway's DATABASE (admin API, or
+# the BerriAI/litellm OpenTofu provider), the usual home for a server.
 # The role warns on every run that sets it. Never define the same server in both places: the
 # gateway would register it twice.
 litellm_mcp_context7_enabled: false
 litellm_mcp_context7_url: "https://mcp.context7.com/mcp"
 
 # ---- MCP servers declared in config.yaml ------------------------------------------------
-# The database is still the default home for an MCP server (see the note above). Declare one here
+# The database is still the default home for an MCP server (it holds credentials write-only). Declare one here
 # when it needs a setting LiteLLM reads from config.yaml only: allow_elicitation (relaying an
 # upstream's request for user confirmation) or a server_id that stays the same across edits.
 # A mapping of server name to settings; empty renders nothing. The role refuses an unknown key, a

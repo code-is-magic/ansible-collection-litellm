@@ -77,7 +77,7 @@
           A container image is unpinned or wrong. An unpinned LLM gateway silently changes
           behaviour under you on the next pull.
 
-    # ---- the three services, the network, the port maps --------------------------------
+    # ---- the services, the network, the port maps --------------------------------
     - name: The compose project must declare all three services on the external network
       ansible.builtin.assert:
         that:

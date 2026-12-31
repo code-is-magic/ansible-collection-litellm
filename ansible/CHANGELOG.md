@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-31
+
 ### Added
 
 - `litellm`: the role that deploys the gateway and its Compose stack, moved from

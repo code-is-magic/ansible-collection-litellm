@@ -48,27 +48,27 @@
         mode: "0644"
       loop: [full, no_alias]
 
-    - name: Start the fake gateways
-      ansible.builtin.shell:
-        cmd: >-
-          nohup {{ ansible_playbook_python }} {{ playbook_dir }}/fake_gateway.py {{ item.port }}
-          {{ litellm__case_dir }}/routes-{{ item.name }}.json > /dev/null 2>&1 & echo $!
-      loop:
-        - {name: full, port: "{{ litellm__port_full }}"}
-        - {name: no_alias, port: "{{ litellm__port_no_alias }}"}
-      register: litellm__gateways
-      changed_when: true
-
-    - name: Wait for the fake gateways to listen
-      ansible.builtin.wait_for:
-        host: 127.0.0.1
-        port: "{{ item }}"
-        timeout: 30
-      loop: ["{{ litellm__port_full }}", "{{ litellm__port_no_alias }}"]
-
-    # always: a failing case must not leave the fake gateways listening.
-    - name: Run the cases, then stop the fake gateways
+    # always: neither a failing case nor a gateway that never listens may leave one running.
+    - name: Start the fake gateways, run the cases, then stop the gateways
       block:
+        - name: Start the fake gateways
+          ansible.builtin.shell:
+            cmd: >-
+              nohup {{ ansible_playbook_python }} {{ playbook_dir }}/fake_gateway.py {{ item.port }}
+              {{ litellm__case_dir }}/routes-{{ item.name }}.json > /dev/null 2>&1 & echo $!
+          loop:
+            - {name: full, port: "{{ litellm__port_full }}"}
+            - {name: no_alias, port: "{{ litellm__port_no_alias }}"}
+          register: litellm__gateways
+          changed_when: true
+
+        - name: Wait for the fake gateways to listen
+          ansible.builtin.wait_for:
+            host: 127.0.0.1
+            port: "{{ item }}"
+            timeout: 30
+          loop: ["{{ litellm__port_full }}", "{{ litellm__port_no_alias }}"]
+
         - name: Run each case
           ansible.builtin.include_tasks: tasks/nested_case.yml
           loop_control: {loop_var: litellm__case, label: "{{ litellm__case.name }}"}
@@ -135,7 +135,18 @@
               - "{{ item.stdout }}"
           loop: "{{ litellm__gateways.results }}"
           loop_control: {label: "{{ item.item.name }}"}
+          register: litellm__stopped
           changed_when: true
+          # One that already exited is what this task wants.
+          failed_when: litellm__stopped.rc != 0 and 'ProcessLookupError' not in litellm__stopped.stderr
+
+        - name: Wait until no fake gateway listens
+          ansible.builtin.wait_for:
+            host: 127.0.0.1
+            port: "{{ item }}"
+            state: stopped
+            timeout: 30
+          loop: ["{{ litellm__port_full }}", "{{ litellm__port_no_alias }}"]
 
     - name: Clean up the case directory
       ansible.builtin.file:

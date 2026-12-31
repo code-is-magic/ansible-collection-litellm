@@ -567,8 +567,8 @@ runtime gid (a logo is not a secret, so `0644` is fine).
 ## What this role deliberately does NOT do
 
 - **Create a DNS name, a reverse-proxy route or an authenticating gateway.**
-  Those belong to the calling play. A `service_*` role does not own its
-  service's _uses_.
+  Those belong to the calling play. This role does not own the
+  gateway's _uses_.
 - **Register Prometheus scrape targets, alert rules or uptime monitors.** If you
   monitor the gateway, probe **`/health/liveliness`** — not the bare host (the
   API, which 404s an unauthenticated GET) and never `/health`.
@@ -591,10 +591,10 @@ no `litellm_version` field.
 
 ## Testing
 
-`molecule/default` is **render-only** and honest about it: this role needs a
-Docker daemon, a live Postgres and a reachable proxy. The scenario renders the
-templates for **two** variants — all providers set, and only one set — and
-asserts structurally (`from_yaml`-parsed, not just substring-matched) that:
+`tests/boot` starts the real stack in Docker, converges it twice and requires
+that the second run changes nothing. `molecule/default` is **render-only**: it
+renders the templates for four variants — all providers set, only one set, and
+declared MCP servers with and without the Context7 shim — and asserts structurally (`from_yaml`-parsed, not just substring-matched) that:
 
 - images are pinned, every service exists on the external network, both ports
   map

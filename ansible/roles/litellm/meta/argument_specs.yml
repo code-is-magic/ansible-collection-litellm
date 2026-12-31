@@ -5,9 +5,9 @@ argument_specs:
   main:
     short_description: Deploy the LiteLLM gateway, Open WebUI and Postgres as one stack
     description:
-      - 'Deploys three containers as a single compose project: the LiteLLM proxy, its'
-      - Postgres database, and Open WebUI pointed at the proxy over the compose-internal
-      - network.
+      - 'Deploys a single compose project: the LiteLLM proxy, its Postgres database, Open'
+      - WebUI pointed at the proxy over the compose-internal network, and Redis unless
+      - litellm_redis_enabled is false.
       - Provider entries are rendered only for providers whose API key was resolved
       - non-empty, and the role HARD GATES on at least one provider being present -- an
       - empty api_key loads fine and only fails at request time, which is a silent
@@ -148,8 +148,8 @@ argument_specs:
         required: false
       litellm_mcp_context7_enabled:
         description:
-          - DEPRECATED in richard_lynch.services 2.6.0, removed in richard_lynch.litellm 2.0.0. MCP servers are no longer part
-          - "of the rendered config: register them in the gateway's database (its"
+          - DEPRECATED in richard_lynch.services 2.6.0, removed in richard_lynch.litellm 2.0.0. Declare the
+          - "server in litellm_mcp_servers, or register it in the gateway's database (its"
           - admin API, or the BerriAI/litellm OpenTofu provider). This deprecated
           - shim still renders the hosted Context7 server into config.yaml when
           - true, and the role warns on every run that sets it. A server defined

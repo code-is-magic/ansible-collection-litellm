@@ -1,10 +1,8 @@
 ---
-# Render-only scenario. This role's real converge needs a Docker daemon, a Postgres and a
-# reachable LiteLLM, none of which is reproducible on a GitHub-hosted runner — so coverage
-# here is honestly PARTIAL: it proves the templates render correct, parseable artifacts for
-# several variable combinations, not that the stack runs. (render-only coverage.)
+# Render-only scenario, with no Docker: it proves the templates render correct, parseable artifacts
+# for several variable combinations, not that the stack runs. tests/boot proves that.
 #
-# Two variants are rendered because the interesting logic is CONDITIONAL:
+# Four variants are rendered because the interesting logic is CONDITIONAL:
 #   full/    every provider set        -> all provider blocks present, plus the ElevenLabs
 #                                        model entry, the search_tools block and mcp_servers
 #   minimal/ only anthropic set        -> the other blocks ABSENT, and NO search_tools /
