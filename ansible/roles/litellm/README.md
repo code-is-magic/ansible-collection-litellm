@@ -486,10 +486,12 @@ deploy, check that the gateway's `/.well-known/jwks.json` lists your key.
 Any other guardrail's credential is written as `os.environ/NAME`, with the value
 in `litellm_mcp_server_env` (`app.env`, `0600`). Before it renders, the role
 refuses an entry of the wrong shape, a reference to a variable that is not
-there, text that holds a private key, and a literal in a setting whose name ends
-in `key`, `secret`, `password`, `token`, `credential(s)` or `authorization`, at
-any depth, without showing the value. It cannot recognise a credential under
-another name, such as one inside a URL: give that by reference too.
+there, a reference in `guardrail_name` or `guardrail_info` (LiteLLM lists both),
+text that holds a private key, and a literal or a list in a setting whose name
+ends in `key`, `secret`, `password`, `token`, `credential` or `authorization`
+(or their plurals), at any depth, without showing the value. It cannot recognise
+a credential under another name, such as one inside a URL, or one that is a bare
+number: give those by reference too.
 
 ### Client addresses behind a reverse proxy
 

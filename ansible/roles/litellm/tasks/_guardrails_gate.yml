@@ -38,10 +38,11 @@
       loop: "{{ range(_rails | length) | list }}"
 
     # config.yaml is readable by the gateway's group and printed by --diff. Read from the JSON form,
-    # so a secret is found at any depth.
+    # so a secret is found at any depth. A list is refused whole: LiteLLM does not resolve a
+    # reference inside one. A number passes, for settings such as max_tokens.
     - name: HARD GATE — a guardrail's credentials must be os.environ/NAME references
       vars:
-        _secret_key: '"([A-Za-z0-9_-]*(?:key|secret|password|token|credentials?|authorization))": "(?!os[.]environ/[A-Za-z_][A-Za-z0-9_]*")'
+        _secret_key: '"([A-Za-z0-9_-]*(?:key|secret|password|token|credential|authorization)s?)": (?:\[|"(?!os[.]environ/[A-Za-z_][A-Za-z0-9_]*"))'
         _literals: "{{ _g | to_json | regex_findall(_secret_key, ignorecase=True) | unique }}"
       ansible.builtin.assert:
         that:
@@ -51,6 +52,19 @@
           litellm_guardrails, entry {{ item + 1 }}: {{ _literals or 'a setting that holds a private key' }}
           must be written as os.environ/NAME, with the value under that NAME in
           litellm_mcp_server_env. The value is not shown.
+        quiet: true
+      loop: "{{ range(_rails | length) | list }}"
+
+    # LiteLLM resolves a reference wherever it stands, and shows both of these to whoever lists the
+    # guardrails.
+    - name: HARD GATE — a guardrail's name and guardrail_info must hold no os.environ reference
+      ansible.builtin.assert:
+        that:
+          - "'os.environ/' not in ([_g.guardrail_name, _g.guardrail_info | default({})] | to_json)"
+        fail_msg: >-
+          litellm_guardrails, entry {{ item + 1 }}: guardrail_name and guardrail_info must not hold
+          os.environ/NAME. LiteLLM would put the variable's value there and show it to whoever
+          lists the guardrails. A reference belongs in litellm_params only.
         quiet: true
       loop: "{{ range(_rails | length) | list }}"
 

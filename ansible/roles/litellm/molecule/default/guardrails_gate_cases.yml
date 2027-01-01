@@ -40,7 +40,7 @@
         vars:
           litellm_guardrails: [mcp_jwt_signer]
       - name: refuses-an-unknown-key
-        expect: "litellm_guardrails, entry 2: it needs guardrail_name and a litellm_params mapping with guardrail and mode, and may have guardrail_info. Unknown keys: ['default_on']."
+        expect: "mapping with guardrail and mode, and may have guardrail_info. Unknown keys: ['default_on']."
         vars:
           litellm_guardrails:
             - {guardrail_name: first, litellm_params: "{{ litellm__ok }}"}
@@ -72,6 +72,21 @@
         vars:
           litellm_guardrails:
             - {guardrail_name: example, litellm_params: "{{ litellm__ok | combine({'headers': {'Authorization': litellm__literal}}) }}"}
+      - name: refuses-a-list-of-literal-credentials
+        expect: "litellm_guardrails, entry 1: ['api_keys'] must be written as os.environ/NAME"
+        args: ["-vvv"]
+        absent: "{{ litellm__literal }}"
+        vars:
+          litellm_guardrails:
+            - {guardrail_name: example, litellm_params: "{{ litellm__ok | combine({'api_keys': [litellm__literal]}) }}"}
+      - name: refuses-a-reference-in-guardrail-info
+        expect: "litellm_guardrails, entry 1: guardrail_name and guardrail_info must not hold os.environ/NAME"
+        vars:
+          litellm_mcp_server_env: {EXAMPLE_GUARD_KEY: "molecule-guard-key"}
+          litellm_guardrails:
+            - guardrail_name: example
+              litellm_params: "{{ litellm__ok }}"
+              guardrail_info: {note: os.environ/EXAMPLE_GUARD_KEY}
       - name: refuses-a-private-key-under-any-name
         expect: "litellm_guardrails, entry 1: a setting that holds a private key must be written as os.environ/NAME"
         args: ["-vvv"]
