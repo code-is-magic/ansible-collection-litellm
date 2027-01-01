@@ -1,0 +1,12 @@
+---
+# Probe: the role's own gates on guardrails, in the order config.yml runs them, on the variables a
+# case passes in.
+- name: Probe the guardrails gate
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Include the role's MCP servers gate, which reads the variables' names
+      ansible.builtin.include_tasks: "{{ litellm__role_tasks }}/_mcp_servers_gate.yml"
+
+    - name: Include the role's guardrails gate
+      ansible.builtin.include_tasks: "{{ litellm__role_tasks }}/_guardrails_gate.yml"

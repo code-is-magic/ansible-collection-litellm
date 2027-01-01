@@ -389,7 +389,8 @@
         litellm_mcp_context7_enabled: "{{ item.0.shim }}"
         litellm_mcp_context7_url: "https://mcp.context7.com/mcp"
         litellm_mcp_servers: "{{ litellm__mcp_full_servers }}"
-        litellm_mcp_server_env: "{{ litellm__mcp_full_env }}"
+        litellm_mcp_server_env: "{{ litellm__mcp_full_env | combine(litellm__signer_env) }}"
+        litellm_guardrails: "{{ litellm__guardrails }}"
         litellm_mcp_advertised_versions: "{{ litellm__mcp_full_versions }}"
       register: litellm__mcp_first
 

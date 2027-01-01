@@ -50,3 +50,27 @@ litellm__mcp_unquoted_dates: [2026-07-28]
 
 # YAML's infinity: a number above zero that no file can hold as a number once rendered.
 litellm__mcp_infinite_timeout: .inf
+
+# The MCP token signer, and a guardrail whose key is a reference. The signing key is a placeholder:
+# the signer reads MCP_JWT_SIGNING_KEY from the environment, and no setting names it.
+litellm__guardrails:
+  - guardrail_name: mcp-jwt-signer
+    litellm_params:
+      guardrail: mcp_jwt_signer
+      mode: pre_mcp_call
+      default_on: true
+      issuer: https://gateway.example.com
+      audience: example-mcp
+      ttl_seconds: 60
+      end_user_claim_sources: ["token:none"]
+      remove_claims: [email]
+  - guardrail_name: example-moderation
+    litellm_params:
+      guardrail: example
+      mode: [pre_call, post_call]
+      api_key: os.environ/EXAMPLE_GUARD_KEY
+    guardrail_info: {owner: example}
+
+litellm__signer_env:
+  MCP_JWT_SIGNING_KEY: "molecule-signing-key placeholder"
+  EXAMPLE_GUARD_KEY: "molecule-guard-key"

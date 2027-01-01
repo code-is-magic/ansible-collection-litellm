@@ -637,6 +637,19 @@
           and absent when the variable is unset. Got:
           {{ (litellm__mcp_config | from_yaml).general_settings.mcp_advertised_versions | default('ABSENT') }}
 
+    - name: The guardrails render as given, with the signing key in app.env only
+      ansible.builtin.assert:
+        that:
+          - (litellm__mcp_config | from_yaml).guardrails == litellm__guardrails
+          - (litellm__mcponly_config | from_yaml).guardrails == litellm__guardrails
+          - (litellm__mcp_config | from_yaml).litellm_settings.callbacks == ['prometheus']
+          - "'MCP_JWT_SIGNING_KEY=molecule-signing-key placeholder' in litellm__mcp_env.splitlines()"
+          - litellm__signer_env.values() | select('in', litellm__mcp_config) | list | length == 0
+          - "'guardrails' not in litellm__full_config"
+          - "'guardrails' not in litellm__min_config"
+        fail_msg: "guardrails rendered: {{ (litellm__mcp_config | from_yaml).guardrails | default('ABSENT') }}"
+        quiet: true
+
     - name: Without extra keys no retry policy is set
       ansible.builtin.assert:
         that:
@@ -653,6 +666,9 @@
 
 - name: Verify - the MCP servers gate, one nested run per case
   ansible.builtin.import_playbook: mcp_gate_cases.yml
+
+- name: Verify - the guardrails gate, one nested run per case
+  ansible.builtin.import_playbook: guardrails_gate_cases.yml
 
 - name: Verify Anthropic pool cases
   ansible.builtin.import_playbook: pool_cases.yml

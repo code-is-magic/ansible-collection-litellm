@@ -1,0 +1,127 @@
+---
+# The guardrails gate (tasks/_guardrails_gate.yml), run as mcp_gate_cases.yml runs the MCP servers
+# gate: one nested run per case, the accepted ones first, each refusal held to its own message. The
+# credential cases run with -vvv and name the value the output must NOT carry.
+- name: Verify - the guardrails gate, one nested run per case
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - vars/mcp_vars.yml
+  vars:
+    litellm__case_dir: /tmp/molecule-litellm-guardrails-gate
+    litellm__probe: "{{ playbook_dir }}/probe_guardrails_gate.yml"
+    litellm__base:
+      litellm__role_tasks: "{{ playbook_dir }}/../../tasks"
+    litellm__ok: {guardrail: example, mode: pre_call}
+    litellm__literal: "molecule-literal-guardrail-key"
+    litellm__cases:
+      - name: accepts-none-declared
+        pass: true
+        expect: "failed=0"
+        vars: {}
+      - name: accepts-the-signer-and-a-reference
+        pass: true
+        expect: "failed=0"
+        args: ["-vvv"]
+        absent: "{{ litellm__signer_env.MCP_JWT_SIGNING_KEY }}"
+        vars:
+          litellm_guardrails: "{{ litellm__guardrails }}"
+          litellm_mcp_server_env: "{{ litellm__signer_env }}"
+      - name: refuses-null
+        expect: "litellm_guardrails must be a list of mappings"
+        vars:
+          litellm_guardrails:
+      - name: refuses-a-mapping
+        expect: "litellm_guardrails must be a list of mappings"
+        vars:
+          litellm_guardrails: {signer: "{{ litellm__ok }}"}
+      - name: refuses-an-entry-that-is-not-a-mapping
+        expect: "litellm_guardrails must be a list of mappings"
+        vars:
+          litellm_guardrails: [mcp_jwt_signer]
+      - name: refuses-an-unknown-key
+        expect: "mapping with guardrail and mode, and may have guardrail_info. Unknown keys: ['default_on']."
+        vars:
+          litellm_guardrails:
+            - {guardrail_name: first, litellm_params: "{{ litellm__ok }}"}
+            - {guardrail_name: second, litellm_params: "{{ litellm__ok }}", default_on: true}
+      - name: refuses-no-name
+        expect: "litellm_guardrails, entry 1: it needs guardrail_name"
+        vars:
+          litellm_guardrails: [{litellm_params: "{{ litellm__ok }}"}]
+      - name: refuses-no-settings
+        expect: "litellm_guardrails, entry 1: it needs guardrail_name"
+        vars:
+          litellm_guardrails: [{guardrail_name: example}]
+      - name: refuses-no-mode
+        expect: "litellm_guardrails, entry 1: it needs guardrail_name"
+        vars:
+          litellm_guardrails: [{guardrail_name: example, litellm_params: {guardrail: example}}]
+      - name: refuses-a-literal-credential
+        expect: "litellm_guardrails, entry 1: ['api_key'] must be written as os.environ/NAME"
+        args: ["-vvv"]
+        # The case file holds the value; the output must not.
+        absent: "{{ litellm__literal }}"
+        vars:
+          litellm_guardrails:
+            - {guardrail_name: example, litellm_params: "{{ litellm__ok | combine({'api_key': litellm__literal}) }}"}
+      - name: refuses-a-literal-credential-below-the-top
+        expect: "litellm_guardrails, entry 1: ['Authorization'] must be written as os.environ/NAME"
+        args: ["-vvv"]
+        absent: "{{ litellm__literal }}"
+        vars:
+          litellm_guardrails:
+            - {guardrail_name: example, litellm_params: "{{ litellm__ok | combine({'headers': {'Authorization': litellm__literal}}) }}"}
+      - name: refuses-a-list-of-literal-credentials
+        expect: "litellm_guardrails, entry 1: ['api_keys'] must be written as os.environ/NAME"
+        args: ["-vvv"]
+        absent: "{{ litellm__literal }}"
+        vars:
+          litellm_guardrails:
+            - {guardrail_name: example, litellm_params: "{{ litellm__ok | combine({'api_keys': [litellm__literal]}) }}"}
+      - name: refuses-a-reference-in-guardrail-info
+        expect: "litellm_guardrails, entry 1: guardrail_name and guardrail_info must not hold os.environ/NAME"
+        vars:
+          litellm_mcp_server_env: {EXAMPLE_GUARD_KEY: "molecule-guard-key"}
+          litellm_guardrails:
+            - guardrail_name: example
+              litellm_params: "{{ litellm__ok }}"
+              guardrail_info: {note: os.environ/EXAMPLE_GUARD_KEY}
+      - name: refuses-a-private-key-under-any-name
+        expect: "litellm_guardrails, entry 1: a setting that holds a private key must be written as os.environ/NAME"
+        args: ["-vvv"]
+        absent: "{{ litellm__literal }}"
+        vars:
+          litellm_guardrails:
+            - {guardrail_name: example, litellm_params: "{{ litellm__ok | combine({'signing': 'PRIVATE KEY ' ~ litellm__literal}) }}"}
+      - name: refuses-the-signer-without-its-key
+        expect: "litellm_guardrails has mcp_jwt_signer, and litellm_mcp_server_env has no MCP_JWT_SIGNING_KEY"
+        vars:
+          litellm_mcp_server_env: {EXAMPLE_GUARD_KEY: "molecule-guard-key"}
+          litellm_guardrails: "{{ litellm__guardrails }}"
+      - name: refuses-a-reference-to-nothing
+        expect: "litellm_guardrails, entry 1: ['EXAMPLE_GUARD_KEY'] is not in litellm_mcp_server_env"
+        vars:
+          litellm_guardrails:
+            - {guardrail_name: example, litellm_params: "{{ litellm__ok | combine({'api_key': 'os.environ/EXAMPLE_GUARD_KEY'}) }}"}
+  tasks:
+    - name: Create the case directory
+      ansible.builtin.file:
+        path: "{{ litellm__case_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Run each case
+      ansible.builtin.include_tasks: tasks/nested_case.yml
+      vars:
+        litellm__case: >-
+          {{ {'probe': litellm__probe, 'check': false, 'pass': false}
+             | combine(litellm__case_item)
+             | combine({'vars': litellm__base | combine(litellm__case_item.vars)}) }}
+      loop: "{{ litellm__cases }}"
+      loop_control: {loop_var: litellm__case_item, label: "{{ litellm__case_item.name }}"}
+
+    - name: Clean up the case directory
+      ansible.builtin.file:
+        path: "{{ litellm__case_dir }}"
+        state: absent

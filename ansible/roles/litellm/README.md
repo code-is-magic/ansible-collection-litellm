@@ -453,6 +453,72 @@ registered, **an entry pointing at a dead URL registers fine and simply exposes
 no tools**, so registration is not proof a tool can be invoked; that needs an
 MCP session against the upstream.
 
+### Guardrails, and signing MCP calls
+
+`litellm_guardrails` (default `[]`, which renders nothing) is LiteLLM's own
+`guardrails` list, written to `config.yaml`. Each entry has a `guardrail_name`,
+its `litellm_params` (`guardrail`, `mode` and that guardrail's settings, which
+the role passes on unread) and optionally `guardrail_info`.
+
+The built-in `mcp_jwt_signer` signs each call to an MCP server with a short-lived
+token that says who makes it:
+
+```yaml
+litellm_guardrails:
+  - guardrail_name: mcp-jwt-signer
+    litellm_params:
+      guardrail: mcp_jwt_signer
+      mode: pre_mcp_call
+      default_on: true
+      issuer: https://gateway.example.com
+      audience: example-mcp
+      ttl_seconds: 60
+litellm_mcp_server_env:
+  # An RSA private key in PEM, without its line ends: a value in app.env is one line.
+  MCP_JWT_SIGNING_KEY: "{{ vault_mcp_jwt_signing_key | replace('\n', '') }}"
+```
+
+The signer reads `MCP_JWT_SIGNING_KEY` from the environment, so no setting names
+it. The role refuses a signer without it, because LiteLLM would make a new key
+at each start. With a key it cannot read LiteLLM starts without a word and signs
+nothing, so a deploy ends by checking that `/.well-known/jwks.json` lists one
+public key.
+
+**Use LiteLLM v1.112.2 or later with it, not the role's default image.** v1.111.1
+sends the token in place of a server's own bearer token when it lists tools.
+
+**It signs for the whole gateway.** v1.112.2 cannot limit it to one server, and
+`default_on: false` still signs tool lists. Every server whose own credential is
+not in the `Authorization` header is sent `Authorization: Bearer <token>`, when
+its tools are listed and when one is called:
+
+| The server's own credential                                                   | What it is sent                       |
+| ----------------------------------------------------------------------------- | ------------------------------------- |
+| none (`auth_type: none`)                                                      | the signed token                      |
+| in another header (`api_key`, or `static_headers` without an `Authorization`) | its credential **and** the signed token |
+| in `Authorization` (`bearer_token`, `basic`, `token`, `oauth2` and the like)  | its credential only                   |
+
+**This breaks a third party's server that has no sign-in and refuses tokens it
+does not know.** Context7 is one: it answers 401 "Untrusted issuer" to a signed
+token and 200 to no token, so with the signer on its tools are gone for every
+client. Before you turn the signer on, give each such server a credential of its
+own that goes in `Authorization`, or remove it. That includes servers that are
+only in the gateway's database. Such a server also gets to read what the token
+says: the issuer, and a hash that stands for the calling key or its owner.
+
+The gateway also stops caching the tool lists of these servers, and of those that
+sign in with `oauth2`.
+
+Any other guardrail's credential is written as `os.environ/NAME`, with the value
+in `litellm_mcp_server_env` (`app.env`, `0600`). Before it renders, the role
+refuses an entry of the wrong shape, a reference to a variable that is not
+there, a reference in `guardrail_name` or `guardrail_info` (LiteLLM lists both),
+text that holds a private key, and a literal or a list in a setting whose name
+ends in `key`, `secret`, `password`, `token`, `credential` or `authorization`
+(or their plurals), at any depth, without showing the value. It cannot recognise
+a credential under another name, such as one inside a URL, or one that is a bare
+number: give those by reference too.
+
 ### Client addresses behind a reverse proxy
 
 `litellm_use_x_forwarded_for` (default false) renders
@@ -468,7 +534,7 @@ address.
 | Capability                     | State                                                                                                                                                             |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Rerank                         | Routes, but needs a rerank provider key (Cohere/Jina); without one `/v1/rerank` returns "no healthy deployments" — correct behaviour for an unconfigured feature. |
-| Guardrails / prompt management | **Runtime tenancy state**, created through the admin API, not deployment config — the same boundary that keeps virtual keys and budgets out of this role.         |
+| Prompt management              | **Runtime tenancy state**, created through the admin API, not deployment config — the same boundary that keeps virtual keys and budgets out of this role.         |
 | Vector stores                  | Work. Deliberately **not pre-created**: a vector store holds data, and which corpora exist is a decision, not infrastructure.                                     |
 
 `general_settings.public_routes` is **Enterprise-gated and silently no-ops** on
@@ -724,6 +790,12 @@ renders `config.yaml` without it. The template has a second lock for a render
 that goes through neither, tested without the gate: a literal credential, a
 URL with a query string, and a URL with a user name and password each fail
 the render and write no file.
+
+The guardrails gate is tested the same way (`guardrails_gate_cases.yml`), and the
+MCP variant renders the signer. `tests/signer/run.sh` runs the rendered signer on
+LiteLLM v1.112.2 with made-up MCP servers, and shows what each row of the table
+above is sent, that the token is signed with the given key, and that two keys of
+one owner have two subjects. CI runs it in `.github/workflows/role-boot.yml`.
 
 The `open_webui_connections` merge is tested by running the role's own
 `tasks/_owui_connections_merge.yml` over stub lists in three cases: append,

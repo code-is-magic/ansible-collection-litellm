@@ -15,6 +15,9 @@
 - name: HARD GATE — MCP servers declared for config.yaml must be well formed, with no literal credential
   ansible.builtin.include_tasks: _mcp_servers_gate.yml
 
+- name: HARD GATE — guardrails declared for config.yaml must be well formed, with no literal credential
+  ansible.builtin.include_tasks: _guardrails_gate.yml
+
 # deployment_config renders only the compose file (`files/`). Everything else is rendered by its
 # own task below, because deployment_config applies ONE owner, group and mode to every file it
 # writes, and these files need different ones: the compose file 0640 root:root, config.yaml 0640
