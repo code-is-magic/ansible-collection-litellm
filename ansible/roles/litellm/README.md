@@ -479,9 +479,35 @@ litellm_mcp_server_env:
 ```
 
 The signer reads `MCP_JWT_SIGNING_KEY` from the environment, so no setting names
-it. **Without the variable LiteLLM makes a new key at each start**, and with one
-it cannot read it starts without a word and signs nothing (v1.112.2). After a
-deploy, check that the gateway's `/.well-known/jwks.json` lists your key.
+it. The role refuses a signer without it, because LiteLLM would make a new key
+at each start. With a key it cannot read LiteLLM starts without a word and signs
+nothing, so a deploy ends by checking that `/.well-known/jwks.json` lists one
+public key.
+
+**Use LiteLLM v1.112.2 or later with it, not the role's default image.** v1.111.1
+sends the token in place of a server's own bearer token when it lists tools.
+
+**It signs for the whole gateway.** v1.112.2 cannot limit it to one server, and
+`default_on: false` still signs tool lists. Every server whose own credential is
+not in the `Authorization` header is sent `Authorization: Bearer <token>`, when
+its tools are listed and when one is called:
+
+| The server's own credential                                                   | What it is sent                       |
+| ----------------------------------------------------------------------------- | ------------------------------------- |
+| none (`auth_type: none`)                                                      | the signed token                      |
+| in another header (`api_key`, or `static_headers` without an `Authorization`) | its credential **and** the signed token |
+| in `Authorization` (`bearer_token`, `basic`, `token`, `oauth2` and the like)  | its credential only                   |
+
+**This breaks a third party's server that has no sign-in and refuses tokens it
+does not know.** Context7 is one: it answers 401 "Untrusted issuer" to a signed
+token and 200 to no token, so with the signer on its tools are gone for every
+client. Before you turn the signer on, give each such server a credential of its
+own that goes in `Authorization`, or remove it. That includes servers that are
+only in the gateway's database. Such a server also gets to read what the token
+says: the issuer, and a hash that stands for the calling key or its owner.
+
+The gateway also stops caching the tool lists of these servers, and of those that
+sign in with `oauth2`.
 
 Any other guardrail's credential is written as `os.environ/NAME`, with the value
 in `litellm_mcp_server_env` (`app.env`, `0600`). Before it renders, the role
@@ -766,7 +792,10 @@ URL with a query string, and a URL with a user name and password each fail
 the render and write no file.
 
 The guardrails gate is tested the same way (`guardrails_gate_cases.yml`), and the
-MCP variant renders the signer.
+MCP variant renders the signer. `tests/signer/run.sh` runs the rendered signer on
+LiteLLM v1.112.2 with made-up MCP servers, and shows what each row of the table
+above is sent, that the token is signed with the given key, and that two keys of
+one owner have two subjects. CI runs it in `.github/workflows/role-boot.yml`.
 
 The `open_webui_connections` merge is tested by running the role's own
 `tasks/_owui_connections_merge.yml` over stub lists in three cases: append,

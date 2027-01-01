@@ -19,9 +19,10 @@
       /health: {status: true}
       /search_tools/list: {search_tools: [{search_tool_name: brave-search}]}
       /v1/mcp/server: [{server_name: context7}, {server_name: example_docs}]
+      /.well-known/jwks.json: {keys: [{kid: example}]}
     litellm__routes:
       full: "{{ litellm__routes_common | combine({'/v1/models': {'data': [{'id': 'gw-chat'}, {'id': 'gw-chat'}, {'id': 'claude-x'}]}}) }}"
-      no_alias: "{{ litellm__routes_common | combine({'/v1/models': {'data': [{'id': 'claude-x'}]}}) }}"
+      no_alias: "{{ litellm__routes_common | combine({'/v1/models': {'data': [{'id': 'claude-x'}]}, '/.well-known/jwks.json': {'keys': []}}) }}"
     litellm__base:
       litellm__role_tasks: "{{ playbook_dir }}/../../tasks"
       litellm_master_key: "sk-molecule-master-key-placeholder"
@@ -34,6 +35,7 @@
       litellm_mcp_context7_enabled: true
       # A server declared in config.yaml, registered by the fake gateways beside the shim's.
       litellm_mcp_servers: {example_docs: {url: "https://mcp.example.com/mcp"}}
+    litellm__signer: [{guardrail_name: signer, litellm_params: {guardrail: mcp_jwt_signer, mode: pre_mcp_call}}]
     litellm__gate_fail: does not list the aliases
     litellm__deferred: deferred to a real run
   tasks:
@@ -80,8 +82,8 @@
               probe: "{{ litellm__probe }}"
               check: true
               pass: true
-              # The include, the decision, five reads and six gates; only the deferral note skips.
-              expect: "ok=13   changed=0    unreachable=0    failed=0    skipped=1"
+              # The include, the decision, five reads and six gates; the deferral note and the signer's two skip.
+              expect: "ok=13   changed=0    unreachable=0    failed=0    skipped=3"
               vars: "{{ litellm__base | combine({'litellm_host_port': litellm__port_full, 'litellm_open_webui_host_port': litellm__port_full,
                                         'litellm__config_changed': false}) }}"
             - name: check-config-changed-no-alias
@@ -115,9 +117,24 @@
               probe: "{{ litellm__probe }}"
               check: true
               pass: true
-              expect: "ok=13   changed=0    unreachable=0    failed=0    skipped=1"
+              expect: "ok=13   changed=0    unreachable=0    failed=0    skipped=3"
               vars: "{{ litellm__base | combine({'litellm_host_port': litellm__port_full, 'litellm_open_webui_host_port': litellm__port_full,
                                         'litellm__config_changed': false, 'litellm_mcp_context7_enabled': false}) }}"
+            # The signer, where one is asked for: a gateway that left it out serves no key.
+            - name: real-signer-serves-its-key
+              probe: "{{ litellm__probe }}"
+              check: false
+              pass: true
+              expect: "ok=15   changed=0    unreachable=0    failed=0    skipped=1"
+              vars: "{{ litellm__base | combine({'litellm_host_port': litellm__port_full, 'litellm_open_webui_host_port': litellm__port_full,
+                                        'litellm__config_changed': true, 'litellm_guardrails': litellm__signer}) }}"
+            - name: real-signer-left-out
+              probe: "{{ litellm__probe }}"
+              check: false
+              pass: false
+              expect: "the gateway serves no public key"
+              vars: "{{ litellm__base | combine({'litellm_host_port': litellm__port_no_alias, 'litellm_open_webui_host_port': litellm__port_no_alias,
+                                        'litellm__config_changed': true, 'litellm_model_aliases': [], 'litellm_guardrails': litellm__signer}) }}"
             # Near-miss: outside --check the config change was applied, so a missing alias is a failure.
             - name: real-config-changed-no-alias
               probe: "{{ litellm__probe }}"

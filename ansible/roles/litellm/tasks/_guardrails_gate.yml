@@ -81,3 +81,16 @@
           LiteLLM resolves an unset variable to nothing and loads the guardrail without it.
         quiet: true
       loop: "{{ range(_rails | length) | list }}"
+
+    # LiteLLM starts without the key too: it makes one of its own at each start, which no server that
+    # was given the gateway's public key before then accepts.
+    - name: HARD GATE — the MCP token signer needs its signing key
+      vars:
+        _signers: "{{ _rails | selectattr('litellm_params.guardrail', 'equalto', 'mcp_jwt_signer') | list }}"
+      ansible.builtin.assert:
+        that:
+          - _signers | length == 0 or 'MCP_JWT_SIGNING_KEY' in litellm__mcp_env_names
+        fail_msg: >-
+          litellm_guardrails has mcp_jwt_signer, and litellm_mcp_server_env has no MCP_JWT_SIGNING_KEY.
+          LiteLLM would sign with a new key after each start.
+        quiet: true

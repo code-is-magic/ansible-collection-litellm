@@ -13,7 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `litellm`: `litellm_guardrails` turns on LiteLLM guardrails from `config.yaml`, such as
   `mcp_jwt_signer`, which signs the gateway's MCP calls
   ([issue 32](https://github.com/code-is-magic/ansible-collection-litellm/issues/32)).
-  Empty by default, and then nothing rendered changes.
+  Empty by default, and then nothing rendered changes. Before you turn the signer on, read in the
+  role's README which servers are sent its token: it breaks some that have no sign-in.
 
 ## [1.5.0] - 2027-01-01
 

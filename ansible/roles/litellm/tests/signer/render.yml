@@ -1,0 +1,96 @@
+---
+- name: Render signer test files from the role templates
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../../defaults/main.yml
+  vars:
+    litellm__role_path: "{{ playbook_dir }}/../.."
+  tasks:
+    # Block variables: a play's own would lose to vars_files, which holds the role's defaults.
+    - name: Render with the signer, and without it
+      vars:
+        litellm_config_dir: /tmp/litellm-signer
+        litellm_master_key: sk-signer-test
+        litellm_salt_key: signer-salt
+        litellm_postgres_password: signer-password
+        # The two containers share one network namespace.
+        litellm_postgres_container_name: 127.0.0.1
+        litellm_anthropic_api_key: never-used
+        litellm_redis_enabled: false
+        # One made-up server (signer.py) for each way an entry can sign in. `strict` has none, and
+        # refuses a token that it does not know, as Context7 does.
+        litellm_mcp_servers:
+          none: {server_id: none, url: "http://127.0.0.1:9200/none/mcp", auth_type: none}
+          strict: {server_id: strict, url: "http://127.0.0.1:9200/strict/mcp", auth_type: none}
+          bearer:
+            server_id: bearer
+            url: http://127.0.0.1:9200/bearer/mcp
+            auth_type: bearer_token
+            authentication_token: os.environ/BEARER_TOKEN
+          header:
+            server_id: header
+            url: http://127.0.0.1:9200/header/mcp
+            auth_type: api_key
+            authentication_token: os.environ/HEADER_KEY
+          oauth:
+            server_id: oauth
+            url: http://127.0.0.1:9200/oauth/mcp
+            auth_type: oauth2
+            oauth2_flow: client_credentials
+            client_id: made-up
+            client_secret: os.environ/OAUTH_SECRET
+            token_url: http://127.0.0.1:9200/oauth/token
+        litellm_mcp_server_env:
+          BEARER_TOKEN: bearer-own
+          HEADER_KEY: header-own
+          OAUTH_SECRET: made-up
+          MCP_JWT_SIGNING_KEY: "{{ lookup('ansible.builtin.env', 'LITELLM_TEST_SIGNING_KEY') }}"
+      block:
+        - name: Pass the role's gate on the servers
+          ansible.builtin.include_tasks: ../../tasks/_mcp_servers_gate.yml
+
+        - name: Pass the role's gate on the signer
+          ansible.builtin.include_tasks: ../../tasks/_guardrails_gate.yml
+          vars:
+            litellm_guardrails: &signer
+              - guardrail_name: mcp-jwt-signer
+                litellm_params:
+                  guardrail: mcp_jwt_signer
+                  mode: pre_mcp_call
+                  default_on: true
+                  issuer: https://gateway.example.com
+                  audience: example-mcp
+                  ttl_seconds: 60
+                  end_user_claim_sources: ["token:none"]
+                  remove_claims: [email]
+
+        - name: Render config.yaml
+          ansible.builtin.template:
+            src: "{{ litellm__role_path }}/templates/config.yaml.j2"
+            dest: "{{ litellm__output }}/{{ item.name }}"
+            mode: "0644"
+          vars:
+            litellm_guardrails: "{{ item.guardrails }}"
+          loop:
+            - {name: signer.yaml, guardrails: *signer}
+            - {name: unsigned.yaml, guardrails: []}
+          loop_control: {label: "{{ item.name }}"}
+
+        - name: Render the credential files
+          ansible.builtin.template:
+            src: "{{ litellm__role_path }}/templates/{{ item }}.j2"
+            dest: "{{ litellm__output }}/{{ item }}"
+            mode: "0644"
+          loop: [app.env, postgres.env]
+          no_log: true
+
+        - name: Record the database's image and names
+          ansible.builtin.copy:
+            dest: "{{ litellm__output }}/{{ item.name }}"
+            content: "{{ item.value }}"
+            mode: "0644"
+          loop:
+            - {name: postgres-image, value: "{{ litellm_postgres_image }}"}
+            - {name: postgres-user, value: "{{ litellm_postgres_user }}"}
+            - {name: postgres-db, value: "{{ litellm_postgres_db }}"}

@@ -183,6 +183,32 @@
     (litellm_mcp_context7_enabled | default(false) | bool)
     or (litellm_mcp_servers | default({}) | length > 0)
 
+# LiteLLM starts without a guardrail it can't set up, a signing key it can't read included, and then
+# serves no key and signs nothing.
+- name: Read back the public key of the MCP token signer
+  ansible.builtin.uri:
+    url: "http://localhost:{{ litellm_host_port }}/.well-known/jwks.json"
+    method: GET
+    status_code: [200]
+    return_content: true
+  register: litellm__signer_keys
+  check_mode: false
+  changed_when: false
+  when: litellm_guardrails | default([]) | selectattr('litellm_params.guardrail', 'equalto', 'mcp_jwt_signer') | list | length > 0
+
+- name: HARD GATE — the configured MCP token signer must serve one public key
+  ansible.builtin.assert:
+    that:
+      - >-
+        (litellm__readback_deferred | bool)
+        or ((litellm__signer_keys.content | from_json)['keys'] | length == 1)
+    fail_msg: >-
+      litellm_guardrails has mcp_jwt_signer, and the gateway serves no public key at
+      /.well-known/jwks.json, so it signs nothing. MCP_JWT_SIGNING_KEY has to be an RSA private key
+      in PEM; the proxy's startup log names the guardrail it left out.
+    quiet: true
+  when: litellm__signer_keys is not skipped
+
 - name: Verify the Open WebUI endpoint answers
   ansible.builtin.uri:
     url: "http://localhost:{{ litellm_open_webui_host_port }}/health"

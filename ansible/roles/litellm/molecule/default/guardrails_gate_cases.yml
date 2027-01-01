@@ -94,6 +94,11 @@
         vars:
           litellm_guardrails:
             - {guardrail_name: example, litellm_params: "{{ litellm__ok | combine({'signing': 'PRIVATE KEY ' ~ litellm__literal}) }}"}
+      - name: refuses-the-signer-without-its-key
+        expect: "litellm_guardrails has mcp_jwt_signer, and litellm_mcp_server_env has no MCP_JWT_SIGNING_KEY"
+        vars:
+          litellm_mcp_server_env: {EXAMPLE_GUARD_KEY: "molecule-guard-key"}
+          litellm_guardrails: "{{ litellm__guardrails }}"
       - name: refuses-a-reference-to-nothing
         expect: "litellm_guardrails, entry 1: ['EXAMPLE_GUARD_KEY'] is not in litellm_mcp_server_env"
         vars:
