@@ -83,7 +83,7 @@ def sent(server, method="tools/call", header="authorization"):
 def keys_of_one_owner():
     admin("/user/new", {"user_id": "owner", "user_email": "owner@example.com", "user_role": "internal_user"})
     granted = {"user_id": "owner", "object_permission": {"mcp_servers": list(SERVERS)}}
-    return [admin("/key/generate", granted)["key"] for _ in range(2)]
+    return [admin("/key/generate", {**granted, "key_alias": alias})["key"] for alias in ("one", "two")]
 
 
 def check_signed():
