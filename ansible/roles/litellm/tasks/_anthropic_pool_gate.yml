@@ -1,5 +1,15 @@
 ---
 # Check the shape separately, so an invalid list never reaches the secret-bearing loop.
+- name: HARD GATE — every alias must have a name and a model before anything reads them
+  ansible.builtin.assert:
+    that:
+      - item.name is defined and item.name is string
+      - item.model is defined and item.model is string
+    fail_msg: "litellm_model_aliases, entry {{ litellm__alias_index + 1 }}: name and model must both be strings."
+    quiet: true
+  loop: "{{ litellm_model_aliases | default([]) }}"
+  loop_control: {index_var: litellm__alias_index, label: "{{ litellm__alias_index + 1 }}"}
+
 - name: HARD GATE — extra Anthropic keys must be a list
   ansible.builtin.assert:
     that:

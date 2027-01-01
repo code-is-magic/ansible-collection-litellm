@@ -22,6 +22,10 @@
         litellm_model_aliases:
           - name: cheap
             model: anthropic/claude-haiku-5-5
+          - {name: ordered, model: anthropic/claude-haiku-5-5, fallback: [ordered-openai, ordered-openrouter]}
+          - {name: ordered-openai, model: openai/gpt-example}
+          - {name: ordered-openrouter, model: openrouter/example/chat}
+          # These name each other.
           - {name: chat, model: anthropic/claude-haiku-5-5, fallback: [chat-openai, chat-openrouter]}
           - {name: chat-openai, model: openai/gpt-example, fallback: [chat, chat-openrouter]}
           - {name: chat-openrouter, model: openrouter/example/chat, fallback: [chat, chat-openai]}

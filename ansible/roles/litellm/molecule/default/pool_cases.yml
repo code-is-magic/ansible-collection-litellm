@@ -32,6 +32,9 @@
             vars: {litellm_model_aliases: [{name: one, model: anthropic/claude-one, model_info: {id: stable}}]}
           - {name: unknown-check, expect: supported LiteLLM, vars: {litellm_optional_pre_call_checks: [unknown]}}
           - {name: cache-ttl, expect: 'must be "5m", "1h" or empty', vars: {litellm_anthropic_prompt_cache_ttl: "1h\"\n  x: y"}}
+          - name: alias-without-a-name
+            expect: 'entry 1: name and model'
+            vars: {litellm_model_aliases: [{model: anthropic/x, model_info: {id: stable}}]}
           - name: fallback-no-model-alias
             expect: 'entry 2: name and model'
             vars:

@@ -115,17 +115,17 @@ def transcribe(model):
 def check_fallbacks():
     """Each kind of request moves to its alias's backups, in order, as providers go down."""
     hello = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 5}
-    status, text = ask("/key/generate", {"models": ["chat", "chat-openai"]})
+    status, text = ask("/key/generate", {"models": ["ordered", "ordered-openai"]})
     require(status == 200, f"No limited key: {status} {text}")
     limited = json.loads(text)["key"]
     for down, expected in ((["k1", "k2"], "openai"), (["k1", "k2", "openai"], "openrouter")):
         request(UPSTREAM + "/_set", down)
-        status, text = ask("/v1/chat/completions", {"model": "chat", **hello})
+        status, text = ask("/v1/chat/completions", {"model": "ordered", **hello})
         require(status == 200 and answer("/v1/chat/completions", False, text) == expected, f"{down} down, wanted {expected}: {status} {text}")
         # A key gets only the backups that it may call, here the first.
-        status, text = ask("/v1/chat/completions", {"model": "chat", **hello}, limited)
+        status, text = ask("/v1/chat/completions", {"model": "ordered", **hello}, limited)
         require((status == 200) == (expected == "openai"), f"{down} down, a limited key: {status} {text}")
-        status, text = ask("/v1/messages", {"model": "chat", **hello})
+        status, text = ask("/v1/messages", {"model": "ordered", **hello})
         require(status == 200 and answer("/v1/messages", False, text) == expected, f"Messages, {down} down: {status} {text}")
     # Aliases that name each other must end when everything is down.
     request(UPSTREAM + "/_set", ["k1", "k2", "openai", "openrouter"])
