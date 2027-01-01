@@ -88,6 +88,11 @@ litellm_mcp_servers: {}
 # Environment variable NAME -> value, written to app.env (0600) only. A server above names one as
 # os.environ/NAME wherever it needs a credential, so the value never reaches config.yaml.
 litellm_mcp_server_env: {}
+# ---- guardrails -------------------------------------------------------------------------
+# LiteLLM guardrails, rendered as config.yaml's top-level `guardrails` list: each a guardrail_name
+# and its litellm_params. Empty renders nothing. A credential is an os.environ/NAME reference to a
+# variable in litellm_mcp_server_env. The README has the MCP token signer as the example.
+litellm_guardrails: []
 # litellm_mcp_advertised_versions (the MCP revisions the gateway serves, as
 # general_settings.mcp_advertised_versions) is deliberately absent: unset, the key is not rendered
 # and LiteLLM keeps its own default.

@@ -223,6 +223,18 @@ argument_specs:
         type: dict
         required: false
         no_log: true
+      litellm_guardrails:
+        description:
+          - 'LiteLLM guardrails, rendered as the top-level guardrails block of config.yaml: a'
+          - list of mappings, each with guardrail_name, litellm_params (guardrail, mode and
+          - that guardrail's own settings) and optionally guardrail_info. Defaults to
+          - empty, which renders nothing.
+          - 'The role refuses a literal credential: write it as os.environ/NAME, with the'
+          - value in litellm_mcp_server_env. The built-in mcp_jwt_signer reads its key from
+          - MCP_JWT_SIGNING_KEY there and needs no reference.
+        type: list
+        required: false
+        elements: dict
       litellm_mcp_advertised_versions:
         description:
           - The MCP revisions the gateway itself serves to clients, rendered as

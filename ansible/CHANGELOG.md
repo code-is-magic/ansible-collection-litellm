@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.6.0] - 2027-01-01
+
+### Added
+
+- `litellm`: `litellm_guardrails` turns on LiteLLM guardrails from `config.yaml`, such as
+  `mcp_jwt_signer`, which signs the gateway's MCP calls
+  ([issue 32](https://github.com/code-is-magic/ansible-collection-litellm/issues/32)).
+  Empty by default, and then nothing rendered changes.
+
 ## [1.5.0] - 2027-01-01
 
 ### Added

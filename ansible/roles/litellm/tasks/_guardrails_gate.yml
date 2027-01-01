@@ -1,0 +1,69 @@
+---
+# The guardrails declared for config.yaml (litellm_guardrails), checked before anything is rendered.
+# Included by config.yml right after _mcp_servers_gate.yml, which reads the names in
+# litellm_mcp_server_env that a reference here may use (litellm__mcp_env_names).
+#
+# As in that gate, NO MESSAGE PRINTS A VALUE, only the entry's position and key names, and the loop
+# is over positions, because a failed loop item is printed whole. What a guardrail's own settings
+# mean is LiteLLM's: each provider has its own, so they are not listed or typed here.
+- name: Check the guardrails declared for config.yaml
+  vars:
+    _rails: "{{ litellm_guardrails | default([]) }}"
+    _known_keys: [guardrail_name, litellm_params, guardrail_info]
+    _g: "{{ _rails[item] }}"
+  block:
+    - name: HARD GATE — litellm_guardrails must be a list of guardrails
+      ansible.builtin.assert:
+        that:
+          - _rails is sequence and _rails is not string and _rails is not mapping
+          - _rails | reject('mapping') | list | length == 0
+        fail_msg: >-
+          litellm_guardrails must be a list of mappings, each with guardrail_name and
+          litellm_params. Write [] or leave the variable unset to declare none.
+        quiet: true
+
+    - name: HARD GATE — a guardrail has a name, its settings and no unknown key
+      ansible.builtin.assert:
+        that:
+          - _g.keys() | list | difference(_known_keys) | length == 0
+          - _g.guardrail_name | default('') is string and _g.guardrail_name | default('') | length > 0
+          - _g.litellm_params | default('') is mapping
+          - _g.litellm_params.guardrail | default('') is string and _g.litellm_params.guardrail | default('') | length > 0
+          - _g.litellm_params.mode | default('') | length > 0
+        fail_msg: >-
+          litellm_guardrails, entry {{ item + 1 }}: it needs guardrail_name and a litellm_params
+          mapping with guardrail and mode, and may have guardrail_info. Unknown keys:
+          {{ _g.keys() | list | difference(_known_keys) }}.
+        quiet: true
+      loop: "{{ range(_rails | length) | list }}"
+
+    # config.yaml is readable by the gateway's group and printed by --diff. Read from the JSON form,
+    # so a secret is found at any depth.
+    - name: HARD GATE — a guardrail's credentials must be os.environ/NAME references
+      vars:
+        _secret_key: '"([A-Za-z0-9_-]*(?:key|secret|password|token|credentials?|authorization))": "(?!os[.]environ/[A-Za-z_][A-Za-z0-9_]*")'
+        _literals: "{{ _g | to_json | regex_findall(_secret_key, ignorecase=True) | unique }}"
+      ansible.builtin.assert:
+        that:
+          - _literals | length == 0
+          - "'PRIVATE KEY' not in (_g | to_json)"
+        fail_msg: >-
+          litellm_guardrails, entry {{ item + 1 }}: {{ _literals or 'a setting that holds a private key' }}
+          must be written as os.environ/NAME, with the value under that NAME in
+          litellm_mcp_server_env. The value is not shown.
+        quiet: true
+      loop: "{{ range(_rails | length) | list }}"
+
+    - name: HARD GATE — every os.environ reference in a guardrail names a litellm_mcp_server_env variable
+      vars:
+        _undefined: >-
+          {{ _g | to_json | regex_findall('"os[.]environ/([^"]*)"') | unique
+             | difference(litellm__mcp_env_names) }}
+      ansible.builtin.assert:
+        that:
+          - _undefined | length == 0
+        fail_msg: >-
+          litellm_guardrails, entry {{ item + 1 }}: {{ _undefined }} is not in litellm_mcp_server_env.
+          LiteLLM resolves an unset variable to nothing and loads the guardrail without it.
+        quiet: true
+      loop: "{{ range(_rails | length) | list }}"

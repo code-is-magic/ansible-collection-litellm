@@ -242,6 +242,23 @@ mcp_servers:
 {% endfor %}
 {% endfor %}
 {% endif %}
+{% if litellm_guardrails | default([]) | length > 0 %}
+# ---- guardrails (litellm_guardrails) ---------------------------------------------------
+# A credential is an os.environ/NAME reference; the value is in app.env (0600).
+guardrails:
+{# tasks/_guardrails_gate.yml has refused a wrong shape and a literal credential. JSON is YAML, so
+   each setting keeps its type. #}
+{% for _guardrail in litellm_guardrails %}
+  - guardrail_name: {{ _guardrail.guardrail_name | to_json(ensure_ascii=false) }}
+    litellm_params:
+{% for _key, _value in _guardrail.litellm_params | dictsort %}
+      {{ _key | to_json }}: {{ _value | to_json(ensure_ascii=false) }}
+{% endfor %}
+{% if _guardrail.guardrail_info is defined %}
+    guardrail_info: {{ _guardrail.guardrail_info | to_json(ensure_ascii=false) }}
+{% endif %}
+{% endfor %}
+{% endif %}
 
 litellm_settings:
   # Exposes /metrics for Prometheus.

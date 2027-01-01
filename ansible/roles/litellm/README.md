@@ -453,6 +453,44 @@ registered, **an entry pointing at a dead URL registers fine and simply exposes
 no tools**, so registration is not proof a tool can be invoked; that needs an
 MCP session against the upstream.
 
+### Guardrails, and signing MCP calls
+
+`litellm_guardrails` (default `[]`, which renders nothing) is LiteLLM's own
+`guardrails` list, written to `config.yaml`. Each entry has a `guardrail_name`,
+its `litellm_params` (`guardrail`, `mode` and that guardrail's settings, which
+the role passes on unread) and optionally `guardrail_info`.
+
+The built-in `mcp_jwt_signer` signs each call to an MCP server with a short-lived
+token that says who makes it:
+
+```yaml
+litellm_guardrails:
+  - guardrail_name: mcp-jwt-signer
+    litellm_params:
+      guardrail: mcp_jwt_signer
+      mode: pre_mcp_call
+      default_on: true
+      issuer: https://gateway.example.com
+      audience: example-mcp
+      ttl_seconds: 60
+litellm_mcp_server_env:
+  # An RSA private key in PEM, without its line ends: a value in app.env is one line.
+  MCP_JWT_SIGNING_KEY: "{{ vault_mcp_jwt_signing_key | replace('\n', '') }}"
+```
+
+The signer reads `MCP_JWT_SIGNING_KEY` from the environment, so no setting names
+it. **Without the variable LiteLLM makes a new key at each start**, and with one
+it cannot read it starts without a word and signs nothing (v1.112.2). After a
+deploy, check that the gateway's `/.well-known/jwks.json` lists your key.
+
+Any other guardrail's credential is written as `os.environ/NAME`, with the value
+in `litellm_mcp_server_env` (`app.env`, `0600`). Before it renders, the role
+refuses an entry of the wrong shape, a reference to a variable that is not
+there, text that holds a private key, and a literal in a setting whose name ends
+in `key`, `secret`, `password`, `token`, `credential(s)` or `authorization`, at
+any depth, without showing the value. It cannot recognise a credential under
+another name, such as one inside a URL: give that by reference too.
+
 ### Client addresses behind a reverse proxy
 
 `litellm_use_x_forwarded_for` (default false) renders
@@ -468,7 +506,7 @@ address.
 | Capability                     | State                                                                                                                                                             |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Rerank                         | Routes, but needs a rerank provider key (Cohere/Jina); without one `/v1/rerank` returns "no healthy deployments" — correct behaviour for an unconfigured feature. |
-| Guardrails / prompt management | **Runtime tenancy state**, created through the admin API, not deployment config — the same boundary that keeps virtual keys and budgets out of this role.         |
+| Prompt management              | **Runtime tenancy state**, created through the admin API, not deployment config — the same boundary that keeps virtual keys and budgets out of this role.         |
 | Vector stores                  | Work. Deliberately **not pre-created**: a vector store holds data, and which corpora exist is a decision, not infrastructure.                                     |
 
 `general_settings.public_routes` is **Enterprise-gated and silently no-ops** on
@@ -724,6 +762,9 @@ renders `config.yaml` without it. The template has a second lock for a render
 that goes through neither, tested without the gate: a literal credential, a
 URL with a query string, and a URL with a user name and password each fail
 the render and write no file.
+
+The guardrails gate is tested the same way (`guardrails_gate_cases.yml`), and the
+MCP variant renders the signer.
 
 The `open_webui_connections` merge is tested by running the role's own
 `tasks/_owui_connections_merge.yml` over stub lists in three cases: append,
