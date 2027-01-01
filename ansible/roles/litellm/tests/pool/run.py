@@ -161,10 +161,10 @@ def check_fallbacks():
 def check_sessions():
     """A session stays on one key, and is answered by the other while that is capped; others are shared."""
     def send(count, session=None):
-        for _ in range(count):
+        for number in range(count):
             status, text = ask("/v1/messages", {"model": "cheap", "max_tokens": 5, "messages": [{"role": "user", "content": "hi"}]},
                                headers={"x-litellm-session-id": session} if session else None)
-            require(status == 200, f"Session {session}: {status} {text}")
+            require(status == 200, f"Session {session}, number {number}: {status} {text}")
         return json.loads(request(UPSTREAM + "/")[1])
 
     request(UPSTREAM + "/_set", [])
@@ -194,13 +194,16 @@ def check_sessions():
         walk(json.loads(request(UPSTREAM + "/_last")[1]))
         return set(found)
 
-    request(UPSTREAM + "/_set", [])
     body = {"model": "cheap", "max_tokens": 5, "messages": [{"role": "user", "content": "hi"}]}
     for path in ("/v1/messages", "/v1/chat/completions"):
         system = {"system": "words"} if path == "/v1/messages" else {}
-        ask(path, {**body, **system})
+        request(UPSTREAM + "/_set", [])  # also forgets the last request
+        status, text = ask(path, {**body, **system})
+        require(status == 200, f"{path}: {status} {text}")
         require(ttls() == {"1h"}, f"{path}: an unmarked request was sent with {ttls()}")
-    ask("/v1/messages", {**body, "system": [{"type": "text", "text": "words", "cache_control": {"type": "ephemeral"}}]})
+    request(UPSTREAM + "/_set", [])
+    status, text = ask("/v1/messages", {**body, "system": [{"type": "text", "text": "words", "cache_control": {"type": "ephemeral"}}]})
+    require(status == 200, f"Marked by the client: {status} {text}")
     require(ttls() == {"5m"}, f"A client's own marks became {ttls()}")
 
 

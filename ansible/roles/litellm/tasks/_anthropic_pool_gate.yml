@@ -67,3 +67,10 @@
       - litellm_optional_pre_call_checks | default([]) | reject('in', litellm__allowed_pre_call_checks) | list | length == 0
     fail_msg: litellm_optional_pre_call_checks must be a list of supported LiteLLM v1.112.2 check names.
     quiet: true
+
+- name: HARD GATE — the prompt cache lifetime must be one that Anthropic has
+  ansible.builtin.assert:
+    that:
+      - litellm_anthropic_prompt_cache_ttl | default('') in ['', '5m', '1h']
+    fail_msg: litellm_anthropic_prompt_cache_ttl must be "5m", "1h" or empty.
+    quiet: true

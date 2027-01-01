@@ -76,6 +76,7 @@ class Handler(BaseHTTPRequestHandler):
             hits.clear()
             capped.clear()
             capped.update(body)
+            last.clear()
             self.output(200, {})
             return
         key = self.headers.get("x-api-key", "?")

@@ -3,6 +3,16 @@
 # alias, or {model: NAME, voice: VOICE}: a voice belongs to one vendor, so a speech backup names its own.
 #
 # A separate task file so the molecule scenario runs this exact gate, not a copy of it.
+- name: HARD GATE — every alias must have a name and a model before their fallbacks are compared
+  ansible.builtin.assert:
+    that:
+      - item.name is defined and item.name is string
+      - item.model is defined and item.model is string
+    fail_msg: "litellm_model_aliases, entry {{ litellm__alias_index + 1 }}: name and model must both be strings."
+    quiet: true
+  loop: "{{ litellm_model_aliases }}"
+  loop_control: {index_var: litellm__alias_index, label: "{{ litellm__alias_index + 1 }}"}
+
 - name: HARD GATE — an alias's fallback must be a name, or a list of names
   vars:
     _entries: "{{ [item.fallback] if (item.fallback is string or item.fallback is mapping) else item.fallback }}"
@@ -15,11 +25,11 @@
       - _entries | select('mapping') | map('list') | flatten | difference(['model', 'voice']) | length == 0
       - _entries | select('mapping') | map('dict2items') | flatten | map(attribute='value') | reject('string') | list | length == 0
     fail_msg: >-
-      alias {{ item.name | default('(unnamed)') }}: fallback must be the name of another alias, or a
+      alias {{ item.name }}: fallback must be the name of another alias, or a
       list of them, each a name or {model: NAME, voice: VOICE} with string values.
     quiet: true
   loop: "{{ litellm_model_aliases | selectattr('fallback', 'defined') | list }}"
-  loop_control: {label: "{{ item.name | default('(unnamed)') }}"}
+  loop_control: {label: "{{ item.name }}"}
 
 - name: HARD GATE — an alias and its fallbacks must each be on a DIFFERENT provider
   vars:
