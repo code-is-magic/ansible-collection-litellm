@@ -14,6 +14,8 @@ render() {
   play() { ansible-playbook -i localhost, -c local "$here/render.yml" -e "litellm__output=$1" "${@:2}"; }
   play "$1" -e '{"litellm__checks":["prompt_caching"]}'
   mv "$1/config.yaml" "$1/cached.yaml"
+  play "$1" -e '{"litellm__checks":["prompt_caching","session_affinity"],"litellm__cache_ttl":"1h"}'
+  mv "$1/config.yaml" "$1/sessions.yaml"
   play "$1"
 }
 
@@ -30,7 +32,11 @@ run_tests() {
       sleep 1
     done
     docker run --rm --name "$name" --network "container:$name-postgres" --env-file "$1/app.env" \
-      --env ANTHROPIC_API_BASE=http://127.0.0.1:9100 --env LITELLM_LOCAL_MODEL_COST_MAP=True \
+      --env ANTHROPIC_API_BASE=http://127.0.0.1:9100 \
+      --env OPENAI_API_BASE=http://127.0.0.1:9100/openai/v1 --env OPENAI_BASE_URL=http://127.0.0.1:9100/openai/v1 \
+      --env OPENROUTER_API_BASE=http://127.0.0.1:9100/openrouter \
+      --env ELEVENLABS_API_BASE=http://127.0.0.1:9100/elevenlabs --env TYPESAFE_API_BASE=http://127.0.0.1:9100/typesafe \
+      --env LITELLM_LOCAL_MODEL_COST_MAP=True \
       --volume "$1:/render:ro" --volume "$here:/pool:ro" \
       --volume "$here/../../vars/optional_pre_call_checks.yml:/allowed.yml:ro" \
       --entrypoint python "$image" /pool/run.py

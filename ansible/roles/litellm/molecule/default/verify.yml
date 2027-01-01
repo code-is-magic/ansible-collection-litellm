@@ -16,7 +16,7 @@
     # variants (molecule converge) and record the new sums in the commit that makes the change.
     # Last change: comments only, compared line by line with release 1.3.0.
     litellm__default_sha256:
-      full/config.yaml: 9405208ea4a0f68e0da2266766116f981d0cc895b2bfc792603cda77e338ce7c
+      full/config.yaml: e4eb6feaf483e977fcc22240fe940a97e819fdf067d335c4f0ab74e00b770a1b
       full/app.env: 05b04711ddf5b73ec0d7a3ebd1e020318172fbdb41e296140290190e7327d751
       minimal/config.yaml: 8537e431e1e42aa94bafed4afb430a6d1de44fdcc048af6fcd600ec104d680f7
       minimal/app.env: e896f209ef805b51fef8478e4ca3fcb3f2832fc9cec4ccbaa86b7c914409dafa
@@ -195,7 +195,7 @@
         that:
           - (litellm__full_config | from_yaml).model_list | map(attribute='model_name') | sort
             == ['anthropic/*', 'elevenlabs/*', 'gemini/*', 'gw-cheap', 'gw-decide', 'gw-default',
-                'gw-fallback', 'llama3.1:8b', 'openai/*', 'openrouter/*', 'qwen2.5:14b',
+                'gw-fallback', 'gw-second', 'llama3.1:8b', 'openai/*', 'openrouter/*', 'qwen2.5:14b',
                 'typesafe/*']
         fail_msg: >-
           With every upstream configured the model_list must carry all of them, INCLUDING the
@@ -214,7 +214,7 @@
           - litellm__def.litellm_params.model == 'anthropic/example-model-large'
           - litellm__def.litellm_params.api_key == 'os.environ/ANTHROPIC_API_KEY'
           - litellm__fb.litellm_params.api_key == 'os.environ/OPENAI_API_KEY'
-          - "litellm__fbs == [{'gw-default': ['gw-fallback']}]"
+          - "litellm__fbs == [{'gw-default': ['gw-fallback', {'model': 'gw-second', 'voice': 'example'}]}, {'gw-fallback': ['gw-default']}]"
         quiet: true
 
     - name: "The TypeSafe wildcard and a decision alias render with their key, model_info and headers"
@@ -271,6 +271,7 @@
         that:
           - "'gw-' not in litellm__min_config"
           - "'fallbacks' not in litellm__min_config"
+          - "'prompt_caching' not in litellm__min_config"
         quiet: true
 
     - name: MINIMAL variant must OMIT every unconfigured provider

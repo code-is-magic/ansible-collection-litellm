@@ -18,7 +18,8 @@
          + (['ollama'] if (litellm_ollama_enabled | bool
                            and (litellm_ollama_models | default([]) | length > 0)) else []) }}
 
-# Run before main preflight; config.yml repeats this because it is also a standalone entrypoint.
+# Run before main preflight, whose gates read every alias's name and model, which this one requires.
+# config.yml repeats it because it is also a standalone entrypoint.
 - name: HARD GATE — Anthropic key pool must be well formed
   ansible.builtin.include_tasks: _anthropic_pool_gate.yml
 
@@ -92,14 +93,9 @@
       - litellm_model_aliases | selectattr('name', 'defined') | selectattr('model', 'defined') | list | length == litellm_model_aliases | length
       - _names | unique | length == _names | length
       - _provs | difference(litellm__providers_present) | length == 0
-      # a fallback must name another alias
-      - >-
-        litellm_model_aliases | selectattr('fallback', 'defined')
-        | map(attribute='fallback') | difference(_names) | length == 0
     fail_msg: >-
       litellm_model_aliases is malformed, duplicated, names a provider with no key
-      ({{ _provs | default([]) | difference(litellm__providers_present) }}), or has a fallback that
-      is not another alias.
+      ({{ _provs | default([]) | difference(litellm__providers_present) }}).
     quiet: true
   when: litellm_model_aliases | default([]) | length > 0
 
@@ -107,18 +103,8 @@
   ansible.builtin.include_tasks: _alias_options_gate.yml
   when: litellm_model_aliases | default([]) | length > 0
 
-- name: HARD GATE — a fallback alias must route to a DIFFERENT provider than the alias it covers
-  vars:
-    _byname: "{{ dict(litellm_model_aliases | map(attribute='name') | zip(litellm_model_aliases)) }}"
-  ansible.builtin.assert:
-    that:
-      - _byname[item.fallback].model.split('/')[0] != item.model.split('/')[0]
-    fail_msg: >-
-      alias {{ item.name }} falls back to {{ item.fallback }} on the SAME provider
-      ({{ item.model.split('/')[0] }}); a provider outage would take both down together.
-    quiet: true
-  loop: "{{ litellm_model_aliases | selectattr('fallback', 'defined') | list }}"
-  loop_control: {label: "{{ item.name }}"}
+- name: HARD GATE — an alias's fallbacks must be other aliases on other providers
+  ansible.builtin.include_tasks: _alias_fallback_gate.yml
   when: litellm_model_aliases | default([]) | length > 0
 
 # Deprecated in richard_lynch.services 2.6.0: MCP servers moved out of config.yaml into the gateway's database.

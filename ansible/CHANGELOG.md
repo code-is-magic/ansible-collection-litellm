@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2027-01-01
+
+### Added
+
+- `litellm`: an alias's `fallback` may be a list of aliases, tried in order, each on another
+  provider, and an entry may set the `voice` of a speech backup. A single name works as before.
+- `litellm`: `litellm_anthropic_prompt_cache_ttl` caches the prompts of Claude clients that mark none.
+  The first converge restarts the stack where an alias has a fallback, because a comment changed.
+
 ## [1.4.0] - 2026-12-31
 
 ### Added

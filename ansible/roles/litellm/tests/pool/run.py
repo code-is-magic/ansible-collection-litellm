@@ -89,6 +89,124 @@ def run_case(capped, path, model, stream, count, text="hi", cached=False):
     return hits, last
 
 
+UPSTREAM = "http://127.0.0.1:9100"
+PROXY = "http://127.0.0.1:4000"
+
+
+def ask(path, body, key="sk-pool-test", headers=None):
+    return request(PROXY + path, body, {"Authorization": f"Bearer {key}", **(headers or {})})
+
+
+def transcribe(model):
+    """A multipart upload, which urllib does not build itself."""
+    parts = (
+        f'--cut\r\ncontent-disposition: form-data; name="model"\r\n\r\n{model}\r\n'
+        '--cut\r\ncontent-disposition: form-data; name="file"; filename="a.wav"\r\ncontent-type: audio/wav\r\n\r\nsound\r\n--cut--\r\n'
+    )
+    req = urllib.request.Request(PROXY + "/v1/audio/transcriptions", data=parts.encode(), headers={
+        "Authorization": "Bearer sk-pool-test", "content-type": "multipart/form-data; boundary=cut"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response:
+            return response.status, response.read().decode()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read().decode()
+
+
+def check_fallbacks():
+    """Each kind of request moves to its alias's backups, in order, as providers go down."""
+    hello = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 5}
+    status, text = ask("/key/generate", {"models": ["ordered", "ordered-openai"]})
+    require(status == 200, f"No limited key: {status} {text}")
+    limited = json.loads(text)["key"]
+    for down, expected in ((["k1", "k2"], "openai"), (["k1", "k2", "openai"], "openrouter")):
+        request(UPSTREAM + "/_set", down)
+        status, text = ask("/v1/chat/completions", {"model": "ordered", **hello})
+        require(status == 200 and answer("/v1/chat/completions", False, text) == expected, f"{down} down, wanted {expected}: {status} {text}")
+        # A key gets only the backups that it may call, here the first.
+        status, text = ask("/v1/chat/completions", {"model": "ordered", **hello}, limited)
+        require((status == 200) == (expected == "openai"), f"{down} down, a limited key: {status} {text}")
+        status, text = ask("/v1/messages", {"model": "ordered", **hello})
+        require(status == 200 and answer("/v1/messages", False, text) == expected, f"Messages, {down} down: {status} {text}")
+    # Aliases that name each other must end when everything is down.
+    request(UPSTREAM + "/_set", ["k1", "k2", "openai", "openrouter"])
+    status, text = ask("/v1/chat/completions", {"model": "chat", **hello})
+    hits = json.loads(request(UPSTREAM + "/")[1])
+    require(status >= 400 and sum(hits.values()) < 60, f"All down: {status}, {hits}")
+
+    # LiteLLM sends pictures to OpenRouter's own address only, which is out of reach here: the attempt counts.
+    request(UPSTREAM + "/_set", ["openai"])
+    status, text = ask("/v1/images/generations", {"model": "image", "prompt": "x"})
+    hits = json.loads(request(UPSTREAM + "/")[1])
+    require(hits.get("openai", 0) > 0 and "Fallback to image-openrouter also failed" in text and "OpenrouterException" in text,
+            f"The image backup was not tried: {status} {text} {hits}")
+
+    question = {"input": "x", "questions": [{"type": "predicate", "name": "q", "instructions": "Is it?"}]}
+    for down, backup, call, accepted in (
+        ("openai", "openrouter", lambda: ask("/v1/embeddings", {"model": "embed", "input": "x"}), True),
+        ("elevenlabs", "openai", lambda: ask("/v1/audio/speech", {"model": "speech", "input": "x", "voice": "vendor-voice-id"}), True),
+        ("openai", "elevenlabs", lambda: transcribe("transcribe"), True),
+        # The stand-in does not speak this protocol: that the backup was asked is what counts.
+        ("typesafe", "openrouter", lambda: ask("/v1/decisions", {"model": "decide", **question}), False),
+    ):
+        request(UPSTREAM + "/_set", [down])
+        status, text = call()
+        hits = json.loads(request(UPSTREAM + "/")[1])
+        require(hits.get(down, 0) > 0 and hits.get(backup, 0) > 0 and (status == 200 or not accepted),
+                f"{down} down, wanted {backup}: {status} {text[-500:]} {hits}")
+        if backup == "openai":
+            voice = json.loads(request(UPSTREAM + "/_last")[1]).get("voice")
+            require(voice == "marin", f"The speech backup got the voice {voice}")
+
+
+def check_sessions():
+    """A session stays on one key, and is answered by the other while that is capped; others are shared."""
+    def send(count, session=None):
+        for number in range(count):
+            status, text = ask("/v1/messages", {"model": "cheap", "max_tokens": 5, "messages": [{"role": "user", "content": "hi"}]},
+                               headers={"x-litellm-session-id": session} if session else None)
+            require(status == 200, f"Session {session}, number {number}: {status} {text}")
+        return json.loads(request(UPSTREAM + "/")[1])
+
+    request(UPSTREAM + "/_set", [])
+    hits = send(100)
+    require(hits.get("k1", 0) >= 15 and hits.get("k2", 0) >= 15, f"Requests without a session were not shared: {hits}")
+    request(UPSTREAM + "/_set", [])
+    hits = send(30, "one")
+    require(len(hits) == 1, f"A session changed key: {hits}")
+    pinned = next(iter(hits))
+    request(UPSTREAM + "/_set", [pinned])
+    hits = send(20, "one")
+    # The role's README says so. If this fails because the session moved, LiteLLM got better: update it.
+    require(len(hits) == 2 and set(hits.values()) == {20}, f"A capped session: wanted one refusal and one answer each: {hits}")
+
+    def ttls():
+        found = []
+
+        def walk(value):
+            if isinstance(value, dict):
+                if "cache_control" in value:
+                    found.append(value["cache_control"].get("ttl", "5m"))
+                for item in value.values():
+                    walk(item)
+            elif isinstance(value, list):
+                for item in value:
+                    walk(item)
+        walk(json.loads(request(UPSTREAM + "/_last")[1]))
+        return set(found)
+
+    body = {"model": "cheap", "max_tokens": 5, "messages": [{"role": "user", "content": "hi"}]}
+    for path in ("/v1/messages", "/v1/chat/completions"):
+        system = {"system": "words"} if path == "/v1/messages" else {}
+        request(UPSTREAM + "/_set", [])  # also forgets the last request
+        status, text = ask(path, {**body, **system})
+        require(status == 200, f"{path}: {status} {text}")
+        require(ttls() == {"1h"}, f"{path}: an unmarked request was sent with {ttls()}")
+    request(UPSTREAM + "/_set", [])
+    status, text = ask("/v1/messages", {**body, "system": [{"type": "text", "text": "words", "cache_control": {"type": "ephemeral"}}]})
+    require(status == 200, f"Marked by the client: {status} {text}")
+    require(ttls() == {"5m"}, f"A client's own marks became {ttls()}")
+
+
 def main():
     # Compare the role's one allowlist with the Literal in the actual image.
     from litellm.types.router import OptionalPreCallChecks
@@ -123,6 +241,11 @@ def main():
         hits = run_case([], "/v1/messages", "cheap", False, 30, cached=True)[0]
         # By chance alone all 30 would meet one key in 2 of 1,000,000,000 runs.
         require(len(hits) == 1 and sum(hits.values()) == 30, f"Cached prompt changed deployment: {hits}")
+        proxy.terminate()
+        proxy.wait(timeout=30)
+        proxy = start("/render/sessions.yaml")
+        check_sessions()
+        check_fallbacks()
         print("Pool proxy tests passed")
     finally:
         for process in (proxy, fake):

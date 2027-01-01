@@ -31,6 +31,59 @@
             expect: set model_info.id
             vars: {litellm_model_aliases: [{name: one, model: anthropic/claude-one, model_info: {id: stable}}]}
           - {name: unknown-check, expect: supported LiteLLM, vars: {litellm_optional_pre_call_checks: [unknown]}}
+          - {name: cache-ttl, expect: 'must be "5m", "1h" or empty', vars: {litellm_anthropic_prompt_cache_ttl: "1h\"\n  x: y"}}
+          - name: alias-without-a-name
+            expect: 'entry 1: name and model'
+            vars: {litellm_model_aliases: [{model: anthropic/x, model_info: {id: stable}}]}
+          - name: fallback-no-model-alias
+            expect: 'entry 2: name and model'
+            vars:
+              litellm_model_aliases:
+                - {name: a, model: anthropic/x, fallback: b}
+                - {name: b}
+          - {name: fallback-null, expect: fallback must be the name, vars: {litellm_model_aliases: [{name: a, model: anthropic/x, fallback: null}]}}
+          - name: fallback-unknown
+            expect: each must be another alias
+            vars:
+              litellm_model_aliases:
+                - {name: a, model: anthropic/x, fallback: [b, c]}
+                - {name: b, model: openai/x}
+          - {name: fallback-itself, expect: no two on the SAME provider, vars: {litellm_model_aliases: [{name: a, model: anthropic/x, fallback: a}]}}
+          - name: fallback-same-provider
+            expect: "['a', 'b', 'c']: ['anthropic', 'openai', 'anthropic']"
+            vars:
+              litellm_model_aliases:
+                - {name: a, model: anthropic/x, fallback: [b, c]}
+                - {name: b, model: openai/x}
+                - {name: c, model: anthropic/y}
+          - name: fallbacks-share-provider
+            expect: "['a', 'b', 'c']: ['anthropic', 'openai', 'openai']"
+            vars: {litellm_model_aliases: [{name: a, model: anthropic/x, fallback: [b, c]}, {name: b, model: openai/x}, {name: c, model: openai/y}]}
+          - name: fallback-twice
+            expect: named once
+            vars:
+              litellm_model_aliases:
+                - {name: a, model: anthropic/x, fallback: [b, {model: b}]}
+                - {name: b, model: openai/x}
+          - {name: fallback-empty, expect: fallback must be the name, vars: {litellm_model_aliases: [{name: a, model: anthropic/x, fallback: []}]}}
+          - {name: fallback-shape, expect: fallback must be the name, vars: {litellm_model_aliases: [{name: a, model: anthropic/x, fallback: [4]}]}}
+          - name: fallback-option
+            expect: fallback must be the name
+            vars:
+              litellm_model_aliases:
+                - {name: a, model: anthropic/x, fallback: {model: b, speed: '2'}}
+                - {name: b, model: openai/x}
+          - name: fallback-null-key
+            expect: fallback must be the name
+            vars:
+              litellm_model_aliases:
+                - {name: a, model: anthropic/x, fallback: {model: b, 'null': ignored}}
+                - {name: b, model: openai/x}
+          - name: fallback-no-model
+            expect: fallback must be the name
+            vars:
+              litellm_model_aliases:
+                - {name: a, model: anthropic/x, fallback: {voice: b}}
           - {name: checks-shape, expect: supported LiteLLM, vars: {litellm_optional_pre_call_checks: wrong}}
         litellm_config_dir: /tmp/molecule-litellm/pool
         litellm_master_key: sk-pool-test
@@ -41,11 +94,19 @@
         litellm_anthropic_extra_api_keys: [extra-one, extra-two]
         litellm_openai_api_key: openai-placeholder
         litellm_optional_pre_call_checks: [prompt_caching]
+        litellm_anthropic_prompt_cache_ttl: 1h
         litellm_model_aliases:
           - {name: a1, model: anthropic/claude-one, model_info: {mode: chat}, extra_headers: {Example: value}}
           - {name: a2, model: anthropic/claude-two, model_info: {mode: chat}, extra_headers: {Example: value}}
           - {name: other, model: openai/example}
       block:
+        - name: The fallback gate must accept every documented shape
+          ansible.builtin.include_tasks: "{{ litellm__role_path }}/tasks/_alias_fallback_gate.yml"
+          vars:
+            litellm_model_aliases:
+              - {name: a, model: anthropic/x, fallback: [b, {model: c, voice: v}]}
+              - {name: b, model: openai/x, fallback: c}
+              - {name: c, model: openrouter/openai/x, fallback: {model: a}}
         - name: Create test directories
           ansible.builtin.file:
             path: "{{ item }}"
@@ -84,6 +145,8 @@
               - litellm__config.model_list | selectattr('model_name', 'equalto', 'other') | list | length == 1
               - litellm__config.router_settings.retry_policy.BadRequestErrorRetries == 2
               - litellm__config.router_settings.optional_pre_call_checks == ['prompt_caching']
+              - litellm__config.litellm_settings.enable_anthropic_prompt_caching is true
+              - litellm__config.litellm_settings.anthropic_prompt_caching_ttl == '1h'
               - "'ANTHROPIC_API_KEY=primary-placeholder' in litellm__env"
               - "'ANTHROPIC_EXTRA_API_KEY_1=extra-one' in litellm__env"
               - "'ANTHROPIC_EXTRA_API_KEY_2=extra-two' in litellm__env"

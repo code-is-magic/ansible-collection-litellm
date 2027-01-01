@@ -1,10 +1,14 @@
-"""A local Anthropic Messages endpoint with per-key request counts."""
+"""Local stand-ins for the providers, with request counts.
+
+Anthropic is counted per key. The others answer under /openai, /openrouter, /elevenlabs and
+/typesafe, and are counted per provider."""
 import collections
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 hits = collections.Counter()
 capped = set()
+last = {}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -25,14 +29,54 @@ class Handler(BaseHTTPRequestHandler):
         self.output(400, {"type": "error", "error": {"type": "invalid_request_error", "message": message}})
 
     def do_GET(self):
-        self.output(200, dict(hits))
+        self.output(200, last if self.path == "/_last" else dict(hits))
+
+    def other_provider(self, provider, raw):
+        """One provider that is not Anthropic: the smallest answer that LiteLLM accepts."""
+        hits[provider] += 1
+        if provider in capped:
+            self.output(429, {"error": {"message": "You exceeded your current quota", "type": "insufficient_quota", "code": "insufficient_quota"}})
+            return
+        if self.path.endswith("/chat/completions"):
+            self.output(200, {
+                "id": "c", "object": "chat.completion", "created": 1, "model": "m",
+                "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": provider}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            })
+        elif self.path.endswith("/responses"):  # how LiteLLM asks OpenAI for an answer to /v1/messages
+            self.output(200, {
+                "id": "r", "object": "response", "created_at": 1, "status": "completed", "model": "m", "error": None,
+                "output": [{"id": "o", "type": "message", "role": "assistant", "status": "completed",
+                            "content": [{"type": "output_text", "text": provider, "annotations": []}]}],
+                "parallel_tool_calls": True, "tool_choice": "auto", "tools": [],
+                "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+            })
+        elif self.path.endswith("/embeddings"):
+            self.output(200, {
+                "object": "list", "model": "m", "data": [{"object": "embedding", "index": 0, "embedding": [0.5, 0.25]}],
+                "usage": {"prompt_tokens": 1, "total_tokens": 1},
+            })
+        elif self.path.endswith("/audio/speech"):
+            last.clear()
+            last.update(json.loads(raw))
+            self.output(200, b"sound", "audio/mpeg")
+        elif self.path.endswith("/speech-to-text"):
+            self.output(200, {"text": provider, "language_code": "en", "words": []})
+        else:
+            self.output(404, {"error": {"message": f"The stand-in has no {self.path}"}})
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
+        raw = self.rfile.read(int(self.headers.get("content-length", 0)))
+        provider = self.path.split("/")[1]
+        if provider in ("openai", "openrouter", "elevenlabs", "typesafe"):
+            self.other_provider(provider, raw)
+            return
+        body = json.loads(raw)
         if self.path == "/_set":
             hits.clear()
             capped.clear()
             capped.update(body)
+            last.clear()
             self.output(200, {})
             return
         key = self.headers.get("x-api-key", "?")
@@ -43,6 +87,8 @@ class Handler(BaseHTTPRequestHandler):
         if "BAD" in json.dumps(body["messages"]):
             self.refuse("messages: malformed marker")
             return
+        last.clear()
+        last.update(body)
         message = {
             "id": "m", "type": "message", "role": "assistant", "model": body["model"],
             "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "stop_sequence": None,
