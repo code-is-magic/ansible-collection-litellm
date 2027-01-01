@@ -42,6 +42,9 @@ litellm_anthropic_extra_api_keys: []
 # Optional LiteLLM v1.112.2 router checks. Unset leaves LiteLLM defaults unchanged.
 # prompt_caching keeps cached prompts on one deployment; deployment_affinity pins virtual keys.
 # litellm_optional_pre_call_checks: [prompt_caching]
+# "5m" or "1h" marks the prompt cache of Claude requests whose client marks none. Empty: LiteLLM adds
+# no marks. Anthropic bills a 1h cache write at twice the input price, a 5m one at 1.25 times.
+litellm_anthropic_prompt_cache_ttl: ""
 litellm_openai_api_key: ""
 litellm_gemini_api_key: ""
 # OpenRouter: one key, hundreds of models, including providers with no direct account.

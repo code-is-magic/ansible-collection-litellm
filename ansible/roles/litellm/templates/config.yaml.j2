@@ -251,6 +251,11 @@ litellm_settings:
   drop_params: {{ litellm_drop_params | bool | lower }}
   telemetry: {{ litellm_telemetry | bool | lower }}
   request_timeout: {{ litellm_request_timeout | int }}
+{% if litellm_anthropic_prompt_cache_ttl | default('') | length > 0 %}
+  # Marks the prompt cache of a Claude request whose client marks none; one that does keeps its own.
+  enable_anthropic_prompt_caching: true
+  anthropic_prompt_caching_ttl: "{{ litellm_anthropic_prompt_cache_ttl }}"
+{% endif %}
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
@@ -290,9 +295,9 @@ router_settings:
     BadRequestErrorRetries: {{ litellm_anthropic_extra_api_keys | length }}
 {% endif %}
 {% if litellm_model_aliases | default([]) | selectattr('fallback', 'defined') | list | length > 0 %}
-  # An alias's fallback is another ALIAS on a different upstream (asserted by the role).
+  # An alias's fallbacks are other ALIASES on a different upstream (asserted by the role), tried in order.
   fallbacks:
 {% for _a in litellm_model_aliases | selectattr('fallback', 'defined') %}
-    - "{{ _a.name }}": ["{{ _a.fallback }}"]
+    - "{{ _a.name }}": {{ ([_a.fallback] if (_a.fallback is string or _a.fallback is mapping) else _a.fallback) | to_json }}
 {% endfor %}
 {% endif %}

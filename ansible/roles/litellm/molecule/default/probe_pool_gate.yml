@@ -7,3 +7,6 @@
   tasks:
     - name: Include the role's pool gate
       ansible.builtin.include_tasks: "{{ litellm__role_path }}/tasks/_anthropic_pool_gate.yml"
+    - name: Include the role's fallback gate
+      ansible.builtin.include_tasks: "{{ litellm__role_path }}/tasks/_alias_fallback_gate.yml"
+      when: litellm_model_aliases is defined

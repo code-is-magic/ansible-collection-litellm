@@ -22,6 +22,24 @@
         litellm_model_aliases:
           - name: cheap
             model: anthropic/claude-haiku-5-5
+          - {name: chat, model: anthropic/claude-haiku-5-5, fallback: [chat-openai, chat-openrouter]}
+          - {name: chat-openai, model: openai/gpt-example, fallback: [chat, chat-openrouter]}
+          - {name: chat-openrouter, model: openrouter/example/chat, fallback: [chat, chat-openai]}
+          - {name: embed, model: openai/text-embedding-3-small, fallback: embed-openrouter}
+          - {name: embed-openrouter, model: openrouter/openai/text-embedding-3-small}
+          - {name: image, model: openai/gpt-image-example, model_info: {mode: image_generation}, fallback: image-openrouter}
+          - {name: image-openrouter, model: openrouter/example/image, model_info: {mode: image_generation}}
+          - {name: speech, model: elevenlabs/eleven_example, model_info: {mode: audio_speech}, fallback: {model: speech-openai, voice: marin}}
+          - {name: speech-openai, model: openai/speech-example, model_info: {mode: audio_speech}}
+          - {name: transcribe, model: openai/gpt-transcribe, model_info: {mode: audio_transcription}, fallback: transcribe-eleven}
+          - {name: transcribe-eleven, model: elevenlabs/scribe_v2, model_info: {mode: audio_transcription}}
+          - {name: decide, model: typesafe/jev-latest, model_info: {mode: evaluation}, fallback: decide-openrouter}
+          - {name: decide-openrouter, model: openrouter/typesafe/jev-router}
+        litellm_openai_api_key: openai
+        litellm_openrouter_api_key: openrouter
+        litellm_elevenlabs_api_key: elevenlabs
+        litellm_typesafe_api_key: typesafe
+        litellm_anthropic_prompt_cache_ttl: "{{ litellm__cache_ttl | default('') }}"
         litellm_optional_pre_call_checks: "{{ litellm__checks | default([]) }}"
       block:
         - name: Render role templates

@@ -110,6 +110,15 @@ supported by LiteLLM v1.112.2: `prompt_caching`, `router_budget_limiting`,
 `encrypted_content_affinity`. `prompt_caching` routes repeated cached prompts to
 the same deployment, useful when organizations have separate caches. Conversely,
 `deployment_affinity` pins each virtual key to a deployment and defeats balancing.
+`session_affinity` keeps a client's session (the `x-litellm-session-id` header) on one
+deployment for an hour, and does nothing for a request without one. While a session's key
+is capped, each of its requests tries that key first and is then answered by another: one
+quick refusal more. LiteLLM's `session_affinity_repin_on_failover` does not prevent that,
+because Anthropic's usage-limit refusal (HTTP 400) puts no deployment in cooldown.
+
+`litellm_anthropic_prompt_cache_ttl` (`5m` or `1h`) makes LiteLLM mark the prompt cache
+of Claude requests whose client marks none. Requests with marks of their own keep them,
+so such a client sets its lifetime itself.
 
 When extra keys are present the role sets `BadRequestErrorRetries`, because a
 capped Anthropic organization can return HTTP 400. This retry policy applies to
@@ -130,9 +139,25 @@ wildcard stays, so the list can only ever lag a preference, never break a route.
 `litellm_model_aliases` declares local model **names** that clients ask for
 instead of a vendor id (`{name, model, fallback?}`), so re-pointing a model is a
 one-line inventory change and no client moves. The role refuses an alias whose
-provider has no key, and a `fallback` that is not another alias on a
-**different** provider (a fallback on the same provider fails with the thing it
-covers).
+provider has no key.
+
+`fallback` is the alias to try when this one fails, or a list tried in order:
+
+```yaml
+litellm_model_aliases:
+  - { name: chat, model: anthropic/claude-sonnet-5-5, fallback: [chat-openai, chat-openrouter] }
+  - { name: chat-openai, model: openai/gpt-6.2-sol, fallback: chat-openrouter }
+  - { name: chat-openrouter, model: openrouter/moonshotai/kimi-k3.1-pro }
+  - { name: speech, model: elevenlabs/eleven_v4_turbo, fallback: { model: speech-openai, voice: marin } }
+  - { name: speech-openai, model: openai/gpt-4o-mini-tts }
+```
+
+Each must be another alias, and the alias and its backups must all be on **different**
+providers, since two on one provider fail together. Aliases may name each other. A caller's voice means
+nothing to another vendor, so a speech backup can set its own `voice`. An embedding
+alias may only fall back to the **same model** at another provider: vectors of another
+model do not match the ones already stored. A key limited to some models only gets the
+backups it may also ask for by name: LiteLLM skips the others, so allow the key both.
 
 An alias may also carry two optional keys, each rendered into its own
 deployment only when present:

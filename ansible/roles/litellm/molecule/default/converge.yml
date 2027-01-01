@@ -117,8 +117,9 @@
         litellm_ollama_api_base: "http://ollama.example.com:11434"
         litellm_ollama_models: ["llama3.1:8b", "qwen2.5:14b"]
         litellm_model_aliases:
-          - { name: gw-default, model: anthropic/example-model-large, fallback: gw-fallback }
-          - { name: gw-fallback, model: openai/example-model-fallback }
+          - { name: gw-default, model: anthropic/example-model-large, fallback: [gw-fallback, { model: gw-second, voice: example }] }
+          - { name: gw-fallback, model: openai/example-model-fallback, fallback: gw-default }
+          - { name: gw-second, model: openrouter/example/second }
           # Metadata keys: accepted by the gate, left out of config.yaml.
           - name: gw-cheap
             model: anthropic/example-model-small
