@@ -70,6 +70,12 @@
               litellm_model_aliases:
                 - {name: a, model: anthropic/x, fallback: {model: b, speed: '2'}}
                 - {name: b, model: openai/x}
+          - name: fallback-null-key
+            expect: fallback must be the name
+            vars:
+              litellm_model_aliases:
+                - {name: a, model: anthropic/x, fallback: {model: b, 'null': ignored}}
+                - {name: b, model: openai/x}
           - name: fallback-no-model
             expect: fallback must be the name
             vars:
@@ -91,6 +97,13 @@
           - {name: a2, model: anthropic/claude-two, model_info: {mode: chat}, extra_headers: {Example: value}}
           - {name: other, model: openai/example}
       block:
+        - name: The fallback gate must accept every documented shape
+          ansible.builtin.include_tasks: "{{ litellm__role_path }}/tasks/_alias_fallback_gate.yml"
+          vars:
+            litellm_model_aliases:
+              - {name: a, model: anthropic/x, fallback: [b, {model: c, voice: v}]}
+              - {name: b, model: openai/x, fallback: c}
+              - {name: c, model: openrouter/openai/x, fallback: {model: a}}
         - name: Create test directories
           ansible.builtin.file:
             path: "{{ item }}"
