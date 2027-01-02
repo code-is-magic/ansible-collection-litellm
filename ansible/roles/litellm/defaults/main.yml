@@ -162,6 +162,8 @@ litellm_open_webui_name: "Open WebUI"
 litellm_open_webui_connections_apply: false
 # Open WebUI's external task model (tasks_from: open_webui_task_model); the value is the caller's.
 litellm_open_webui_task_model_apply: false
+# A server's own credential (tasks_from: mcp_credential): set it again where one is saved already.
+litellm_mcp_credential_replace: false
 
 # ---- branding -----------------------------------------------------------------------
 # Empty means "render nothing" -- each UI keeps its own upstream default. The actual image (an

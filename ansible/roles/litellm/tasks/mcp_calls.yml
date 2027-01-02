@@ -1,0 +1,22 @@
+---
+# litellm : mcp_calls — do the gateway's MCP servers answer? README.md, "Do the servers answer?".
+# The one task with a key shows nothing and is not let fail: the two after it say what was found.
+
+- name: List each server's tools, and call the tools that are named
+  richard_lynch.litellm.mcp_calls:
+    api_url: "http://localhost:{{ litellm_host_port }}"
+    key: "{{ litellm_mcp_calls_key | default(litellm_master_key, true) }}"
+    servers: "{{ litellm_mcp_calls }}"
+  register: litellm__calls
+  failed_when: false
+  no_log: true
+
+- name: Report what each server answers
+  ansible.builtin.debug:
+    msg: "{{ litellm__calls.report | default(['The module gave no report.'], true) }}"
+
+- name: HARD GATE — every server answers
+  ansible.builtin.assert:
+    that: litellm__calls.failure | default('The module gave no result.') | length == 0
+    fail_msg: "{{ litellm__calls.failure | default(litellm__calls.msg | default('The module gave no result.'), true) }}"
+    quiet: true

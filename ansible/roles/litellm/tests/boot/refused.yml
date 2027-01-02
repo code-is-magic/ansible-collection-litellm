@@ -1,0 +1,24 @@
+---
+# One run of mcp_credential that must be refused: `server`, and `says`, a part of the message.
+- name: Ask for a server that must be refused
+  block:
+    - name: Give it a credential
+      ansible.builtin.include_role:
+        name: richard_lynch.litellm.litellm
+        tasks_from: mcp_credential
+      vars:
+        litellm_mcp_credential_server: "{{ server }}"
+        litellm_mcp_credential_value: "{{ litellm__boot_own_token }}"
+
+    - name: Note that it was not refused
+      ansible.builtin.set_fact:
+        litellm__boot_refused: false
+  rescue:
+    - name: Note why it was refused
+      ansible.builtin.set_fact:
+        litellm__boot_refused: "{{ (says | default('-')) in (ansible_failed_result.msg | default('')) }}"
+
+- name: HARD GATE — it was refused for the reason it should be
+  ansible.builtin.assert:
+    that: litellm__boot_refused | bool
+    fail_msg: "{{ server }} was not refused with '{{ says }}'"

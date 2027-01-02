@@ -33,7 +33,8 @@ change on the UI side.
 ## Inputs
 
 See [`meta/argument_specs.yml`](meta/argument_specs.yml) for every option of the
-three entrypoints (`main`, `open_webui_connections`, `open_webui_task_model`).
+five entrypoints (`main`, `open_webui_connections`, `open_webui_task_model`,
+`mcp_credential`, `mcp_calls`).
 
 Four options are **required and have no default**, because they are credentials
 the calling play supplies from its secret store: `litellm_master_key`,
@@ -629,6 +630,50 @@ read with only that key changed, and a HARD GATE fails if any other key reads
 back different. It reports by default and writes only with
 `litellm_open_webui_task_model_apply: true`.
 
+## MCP servers that are only in the gateway's database
+
+Both entrypoints run on the gateway's host and take `litellm_master_key` as `main` does.
+
+**A server's own credential: `tasks_from: mcp_credential`.** It gives a server that is
+already there its bearer token, for example one with no sign-in that the signer would
+break ([Guardrails](#guardrails-and-signing-mcp-calls)).
+
+```yaml
+- ansible.builtin.include_role:
+    name: richard_lynch.litellm.litellm
+    tasks_from: mcp_credential
+  vars:
+    litellm_mcp_credential_server: example_docs
+    litellm_mcp_credential_value: "{{ vault_example_docs_api_key }}"
+```
+
+The server's other settings and its access groups stay, and nothing restarts. Afterwards
+it reads from the database that a token is saved, because the gateway's own list shows
+`bearer_token` for a server without one too. It can't compare the saved token with the
+given one, so for a new token set `litellm_mcp_credential_replace: true` once. Other
+tooling that declares the same server, such as OpenTofu, can take the token away again.
+
+**Do the servers answer? `tasks_from: mcp_calls`.** It lists each server's tools, and
+calls the tool that you name for it. Name one that only reads: it is called with
+`--check` too.
+
+```yaml
+- ansible.builtin.include_role:
+    name: richard_lynch.litellm.litellm
+    tasks_from: mcp_calls
+  vars:
+    litellm_mcp_calls:
+      - name: example_docs
+      - {name: example_mail, tool: search_threads, arguments: {pageSize: 5}, count: threads}
+```
+
+```text
+example_docs lists 2 tools: query, resolve
+example_mail lists 1 tools: search_threads. search_threads answers, with 5 threads
+```
+
+That is all it prints: no key and no part of an answer.
+
 ## Safety notes
 
 **`litellm_salt_key` is IMMUTABLE.** It encrypts provider credentials at rest in
@@ -779,6 +824,8 @@ compose file with the role's default image, and requires:
   its pinned `server_id`, and every `litellm_mcp_server_env` value to be in the
   gateway's environment unchanged (a render cannot show that the image accepts
   the block)
+- `mcp_credential` and `mcp_calls` to work on a server in the gateway's database
+  (`mcp.yml`): a made-up one that refuses every token but its own
 
 The MCP servers gate is tested by running the role's own
 `tasks/_mcp_servers_gate.yml` in a nested `ansible-playbook` per case

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Boot test for this role: cleanup, converge, converge again (must change nothing), verify,
-# cleanup. Run from this directory with the collection and its dependencies on
+# Boot test for this role: cleanup, converge, converge again (must change nothing), verify, the MCP
+# entrypoints (mcp.yml), cleanup. Run from this directory with the collection and its dependencies on
 # ANSIBLE_COLLECTIONS_PATH (.github/workflows/role-boot.yml runs every roles/*/tests/boot/run.sh).
 # The final cleanup runs even when a step failed.
 set -euo pipefail
@@ -25,3 +25,10 @@ if [ "$n" != 1 ]; then
 fi
 
 ansible-playbook -i inventory.yml verify.yml
+
+ANSIBLE_FORCE_COLOR=0 ansible-playbook -vvv -i inventory.yml mcp.yml > "$log" || { tail -n 60 "$log"; exit 1; }
+grep -A1 '^TASK .*HARD GATE' "$log"
+if grep -qE 'boot-own-token|BOOT-PRIVATE-ANSWER' "$log"; then
+    echo "::error::mcp.yml printed a server's token or its answer"
+    exit 1
+fi

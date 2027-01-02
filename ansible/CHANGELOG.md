@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.7.0] - 2027-01-02
+
+### Added
+
+- `litellm`: `tasks_from: mcp_credential` gives an MCP server that is in the gateway's database its
+  own bearer token and checks that one is saved
+  ([issue 34](https://github.com/code-is-magic/ansible-collection-litellm/issues/34)).
+- `litellm`: `tasks_from: mcp_calls`, and the module `mcp_calls`, show whether MCP servers answer
+  through the gateway. They print tool names and numbers only.
+
 ## [1.6.0] - 2027-01-01
 
 ### Added

@@ -20,6 +20,9 @@ Four more are for the servers that act as a person (``mcp_oauth_seed``, ``mcp_oa
   answers 401 or 403; one that wrongly admits it finds no credential in the body and refuses it
   as invalid before it stores anything. So it writes nothing, whoever asks.
 
+One more, ``tools_call``, calls a tool of one server with a key it is given (``mcp_calls``). What
+that does is the tool's.
+
 Three more are for the declared keys (``virtual_keys``), which also adds with ``mint_key`` and
 removes with ``delete_key``:
 
@@ -343,12 +346,25 @@ class Gateway:
     def tools_list(self, server, key):
         """The gateway's answer to tools/list of ``server``, asked with ``key``: a reply with its
         ``status`` (None when there was no answer) and ``content``."""
+        return self._mcp(server, key, TOOLS_LIST)
+
+    def tools_call(self, server, key, tool, arguments):
+        """The gateway's answer to a call of ``tool`` of ``server``, asked with ``key``, in the same
+        shape. Its ``content`` can be somebody's data: it is to be judged and never repeated."""
+        body = dict(
+            TOOLS_LIST,
+            method="tools/call",
+            params={"name": tool, "arguments": arguments},
+        )
+        return self._mcp(server, key, body)
+
+    def _mcp(self, server, key, body):
         headers = {
             "x-litellm-api-key": "Bearer %s" % key,
             "Accept": "application/json, text/event-stream",
         }
         try:
-            status, text = self._ask("POST", "/mcp/%s" % server, headers, TOOLS_LIST)
+            status, text = self._ask("POST", "/mcp/%s" % server, headers, body)
         except GatewayError:
             return {"status": None, "content": ""}
         return {"status": status, "content": text}
