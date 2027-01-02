@@ -36,6 +36,7 @@ LiteLLM administrator credentials.
 | Kind | Name | What it does |
 | --- | --- | --- |
 | role | [`litellm`](roles/litellm/README.md) | Deploys LiteLLM, Postgres and Open WebUI as a Docker Compose stack, with optional Redis. |
+| module | `mcp_calls` | What its entrypoint `mcp_calls` calls: whether MCP servers answer through the gateway. `ansible-doc richard_lynch.litellm.mcp_calls` |
 | role | [`config_mcp`](roles/config_mcp/README.md) | Registers MCP servers in the gateway and grants each to named keys, through an access group per server. Additive only, with a check mode that writes nothing, a look at which other records mention a server (a read of the gateway's lists, not a snapshot), and a proof of each grant after an apply. It does not promise that nobody else reaches a server: its README lists [every way to a server and whether it is read](roles/config_mcp/README.md#every-way-to-a-server), and every report ends with what is not looked at. |
 | module | `mcp_servers` | What the role calls. `ansible-doc richard_lynch.litellm.mcp_servers` |
 | role | [`oauth_consent`](roles/oauth_consent/README.md) | Gets a refresh token from a person's consent, on the controller: the OAuth 2.0 authorization code flow with PKCE on a loopback redirect. It returns the token to the caller in one hidden fact and stores nothing. It refuses unless a refresh token came back, every requested scope was granted and the account is the expected one with a verified address. With `--check` it listens on nothing, opens nothing and sends nothing. |

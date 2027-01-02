@@ -1,0 +1,143 @@
+---
+# The entrypoints mcp_credential and mcp_calls on the gateway that converge.yml started, with a
+# made-up MCP server (upstream.py) that refuses every token but its own. run.sh runs this at -vvv and
+# requires that neither that token nor the server's answer is in the output.
+- name: Boot test — a server in the database gets its own credential, and answers
+  hosts: localhost
+  gather_facts: false
+  become: true
+  vars:
+    litellm__d: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../defaults/main.yml') | from_yaml }}"
+    litellm__boot_api: "http://127.0.0.1:{{ litellm__d.litellm_host_port }}/v1/mcp/server"
+    litellm__boot_server:
+      server_id: boot-database-id
+      server_name: boot_database
+      description: stays as it is
+      url: http://litellm-boot-upstream:9200/mcp
+      transport: http
+      auth_type: bearer_token # with no key, which the gateway's list does not show
+    litellm__boot_calls: [{name: boot_database, tool: search, count: threads}]
+  tasks:
+    - name: Start the made-up MCP server beside the gateway
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --detach
+          - --name=litellm-boot-upstream
+          - "--network={{ litellm_network }}"
+          - "--volume={{ playbook_dir }}/upstream.py:/upstream.py:ro"
+          - --entrypoint=python
+          - "{{ litellm__d.litellm_image }}"
+          - /upstream.py
+      changed_when: true
+
+    - name: Add servers to the gateway's database
+      ansible.builtin.uri:
+        url: "{{ litellm__boot_api }}"
+        method: POST
+        headers: {Authorization: "Bearer {{ litellm_master_key }}"}
+        body_format: json
+        body: "{{ litellm__boot_server | combine(item) }}"
+        status_code: 201
+      loop:
+        - {}
+        - {server_id: boot-twice-1, server_name: boot_twice}
+        - {server_id: boot-twice-2, server_name: boot_twice_2}
+      changed_when: true
+      no_log: true
+
+    - name: Give two servers one name, which the gateway's API refuses to do
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ litellm__d.litellm_postgres_container_name }}"
+          - psql
+          - -U
+          - "{{ litellm__d.litellm_postgres_user }}"
+          - -d
+          - "{{ litellm__d.litellm_postgres_db }}"
+          - -c
+          - UPDATE "LiteLLM_MCPServerTable" SET server_name = 'boot_twice' WHERE server_id = 'boot-twice-2'
+      changed_when: true
+
+    - name: Ask the server before it has its credential
+      block:
+        - name: See whether it answers
+          ansible.builtin.include_role:
+            name: richard_lynch.litellm.litellm
+            tasks_from: mcp_calls
+          vars:
+            litellm_mcp_calls: "{{ litellm__boot_calls }}"
+
+        - name: Note that it answers
+          ansible.builtin.set_fact:
+            litellm__boot_answers: true
+      rescue:
+        - name: Note that it does not
+          ansible.builtin.set_fact:
+            litellm__boot_answers: "{{ 'boot_database lists no tool' not in ansible_failed_result.msg }}"
+
+    - name: HARD GATE — it does not answer without it
+      ansible.builtin.assert:
+        that: not (litellm__boot_answers | bool)
+
+    - name: Give it its credential
+      ansible.builtin.include_role:
+        name: richard_lynch.litellm.litellm
+        tasks_from: mcp_credential
+      vars: &credential
+        litellm_mcp_credential_server: boot_database
+        litellm_mcp_credential_value: "{{ litellm__boot_own_token }}"
+
+    - name: HARD GATE — the key was seen to be missing, and was set
+      ansible.builtin.assert:
+        that:
+          - litellm__credential_before.stdout == 'boot-database-id|bearer_token|f'
+          - litellm__credential_put is changed
+
+    - name: Give it its credential again
+      ansible.builtin.include_role:
+        name: richard_lynch.litellm.litellm
+        tasks_from: mcp_credential
+      vars: *credential
+
+    - name: HARD GATE — the second time changes nothing
+      ansible.builtin.assert:
+        that: litellm__credential_put is skipped
+
+    - name: See whether it answers now
+      ansible.builtin.include_role:
+        name: richard_lynch.litellm.litellm
+        tasks_from: mcp_calls
+      vars:
+        litellm_mcp_calls: "{{ litellm__boot_calls }}"
+
+    - name: HARD GATE — it answers, and its entries are counted
+      ansible.builtin.assert:
+        that:
+          - "litellm__calls.report == ['boot_database lists 1 tools: search. search answers, with 3 threads']"
+
+    - name: Read the server's other settings
+      ansible.builtin.uri:
+        url: "{{ litellm__boot_api }}/boot-database-id"
+        headers: {Authorization: "Bearer {{ litellm_master_key }}"}
+      register: litellm__boot_after
+      no_log: true
+
+    - name: HARD GATE — they are as they were
+      ansible.builtin.assert:
+        that: litellm__boot_after.json[item] == litellm__boot_server[item]
+      loop: [server_name, description, url, transport]
+
+    - name: Refuse what it must
+      ansible.builtin.include_tasks: refused.yml
+      loop:
+        - {server: boot_nowhere, says: "0 servers in"}
+        - {server: boot_twice, says: "2 servers in"}
+        - {server: boot_example, says: "0 servers in"}
+      loop_control: {loop_var: refusal}
+      vars:
+        server: "{{ refusal.server }}"
+        says: "{{ refusal.says }}"

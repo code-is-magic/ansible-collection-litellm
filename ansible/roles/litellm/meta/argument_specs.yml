@@ -582,3 +582,100 @@ argument_specs:
           - Write the value. False reports the difference only.
         type: bool
         required: false
+  mcp_credential:
+    short_description: Give an MCP server in the gateway's database its own bearer credential
+    description:
+      - Finds the server by name, sets its bearer token through the gateway's API and leaves its
+        other settings as they are. Then it reads from the database that the server signs in with
+        a bearer token and that one is saved. It never reads the token back.
+      - A second run changes nothing. It can't tell whether the saved token is the one it was given.
+      - Runs on the gateway's host. With --check it changes nothing and says what it would do.
+    version_added: '1.7'
+    author: Collection maintainers
+    options:
+      litellm_mcp_credential_server:
+        description:
+          - The server's name in the gateway. It is refused when no server or more than one has
+            it, and when the server is only in config.yaml.
+        type: str
+        required: true
+      litellm_mcp_credential_value:
+        description:
+          - The token, without the word Bearer.
+        type: str
+        required: true
+        no_log: true
+      litellm_mcp_credential_replace:
+        description:
+          - Set the token although one is saved, because there is a new one.
+        type: bool
+        required: false
+      litellm_master_key: &master_key
+        description:
+          - The gateway's master key.
+        type: str
+        required: true
+        no_log: true
+      litellm_host_port: &host_port
+        description:
+          - The gateway's port on its host.
+        type: int
+        required: false
+      litellm_postgres_container_name:
+        description:
+          - Name of the gateway's Postgres container.
+        type: str
+        required: false
+      litellm_postgres_user:
+        description:
+          - The gateway's user in Postgres.
+        type: str
+        required: false
+      litellm_postgres_db:
+        description:
+          - The gateway's database.
+        type: str
+        required: false
+  mcp_calls:
+    short_description: See whether the gateway's MCP servers answer
+    description:
+      - Lists the tools of each server with one key, and calls the tool that is named for it, if
+        any. Fails when a server lists no tool, or a tool does not answer or answers an error.
+      - Prints tool names and numbers, and never the key or a part of a tool's answer.
+      - Runs on the gateway's host, in full with --check too.
+    version_added: '1.7'
+    author: Collection maintainers
+    options:
+      litellm_mcp_calls:
+        description:
+          - The servers to ask.
+        type: list
+        elements: dict
+        required: true
+        options:
+          name:
+            description:
+              - The server's name in the gateway.
+            type: str
+            required: true
+          tool:
+            description:
+              - A tool to call, without the server's name before it. Name one that only reads.
+            type: str
+          arguments:
+            description:
+              - The arguments of that call.
+            type: dict
+          count:
+            description:
+              - A list in the tool's structured answer. The report says how many entries it has.
+            type: str
+      litellm_mcp_calls_key:
+        description:
+          - The key to ask with. The default is litellm_master_key. A server that acts as a person
+            answers only to a key of the user whose sign-in the gateway holds.
+        type: str
+        required: false
+        no_log: true
+      litellm_master_key: *master_key
+      litellm_host_port: *host_port

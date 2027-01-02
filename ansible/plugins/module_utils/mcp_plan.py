@@ -1091,6 +1091,25 @@ def tools_listed(reply):
     return sorted(names)
 
 
+def tool_called(reply, count=None):
+    """What is wrong with the answer to tools/call, or None, and the number of entries of the list
+    ``count`` in its structured answer, when one is named. Not a word of the answer is in it."""
+    for message in _messages(reply):
+        result = message.get("result")
+        if not isinstance(result, dict):
+            continue
+        if result.get("isError"):
+            return "answers with an error of its own", None
+        if count is None:
+            return None, None
+        counted = result.get("structuredContent")
+        counted = counted.get(count) if isinstance(counted, dict) else None
+        if isinstance(counted, list):
+            return None, len(counted)
+        return "answers without the list %s" % count, None
+    return "does not answer (%s)" % said(reply), None
+
+
 def _errors(reply):
     return [
         message["error"]
@@ -1099,7 +1118,7 @@ def _errors(reply):
     ]
 
 
-def _said(reply):
+def said(reply):
     """How the gateway answered, without a word of its own: an error's text may name a key."""
     status = reply.get("status")
     said = "HTTP %s" % status if isinstance(status, int) else "no answer"
@@ -1154,25 +1173,25 @@ def read_back(server, granted, control, texts=ACCESS_DENIED_TEXTS):
             proved = False
             report.append(
                 "WRONG: key %s gets no tools of %s (%s)"
-                % (key, server, _said(granted[key]))
+                % (key, server, said(granted[key]))
             )
     for key in sorted(control):
         reply = control[key]
         if refused_for_lack_of_access(reply, texts):
             report.append(
                 "control key %s is refused %s for lack of access (%s)"
-                % (key, server, _said(reply))
+                % (key, server, said(reply))
             )
         elif turned_away(reply):
             proved = False
             report.append(
                 "WRONG: control key %s is turned away from %s, but not for lack of access (%s)"
-                % (key, server, _said(reply))
+                % (key, server, said(reply))
             )
         else:
             proved = False
             report.append(
                 "WRONG: control key %s is not refused %s (%s, %d tools)"
-                % (key, server, _said(reply), len(tools_listed(reply)))
+                % (key, server, said(reply), len(tools_listed(reply)))
             )
     return {"proved": proved, "tools": sorted(tools), "report": report}

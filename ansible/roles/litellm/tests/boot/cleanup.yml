@@ -4,6 +4,13 @@
   gather_facts: false
   become: true
   tasks:
+    - name: Remove the made-up MCP server
+      ansible.builtin.command:
+        argv: [docker, rm, --force, litellm-boot-upstream]
+      register: litellm__uprm
+      changed_when: litellm__uprm.stdout | length > 0
+      failed_when: false
+
     - name: Is there a rendered compose project to take down
       ansible.builtin.stat:
         path: "{{ litellm_config_dir }}/docker-compose.yml"
