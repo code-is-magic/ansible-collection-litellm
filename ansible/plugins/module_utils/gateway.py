@@ -76,6 +76,9 @@ CREDENTIAL = "/v1/mcp/server/%s/oauth-user-credential"
 PAGE = 100
 # More pages than this is not a list this collection reads to its end: it stops and says so.
 PAGES = 1000
+# A request that names no revision counts as 2025-03-26, which a gateway with its own list of advertised
+# revisions can refuse (-32022). This one is the newest that needs no handshake of its own.
+MCP_PROTOCOL = "2025-11-25"
 TOOLS_LIST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
 # What reading an answer as JSON can raise: text that is no JSON, and JSON nested too deep to read.
 # AttributeError is for an answer that is JSON and not the object it has to be.
@@ -362,6 +365,7 @@ class Gateway:
         headers = {
             "x-litellm-api-key": "Bearer %s" % key,
             "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": MCP_PROTOCOL,
         }
         try:
             status, text = self._ask("POST", "/mcp/%s" % server, headers, body)

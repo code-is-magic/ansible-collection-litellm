@@ -16,6 +16,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `litellm`: `tasks_from: mcp_calls`, and the module `mcp_calls`, show whether MCP servers answer
   through the gateway. They print tool names and numbers only.
 
+### Fixed
+
+- `config_mcp` and `oauth_mcp_readback` name the MCP revision when they list tools:
+  2025-11-25. A gateway whose `litellm_mcp_advertised_versions` leaves out 2025-03-26 refused them.
+
 ## [1.6.0] - 2027-01-01
 
 ### Added
