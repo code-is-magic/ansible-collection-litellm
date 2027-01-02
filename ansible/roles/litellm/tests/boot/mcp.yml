@@ -26,15 +26,11 @@
           - --detach
           - --name=litellm-boot-upstream
           - "--network={{ litellm_network }}"
-          - --env=OWN_TOKEN
           - "--volume={{ playbook_dir }}/upstream.py:/upstream.py:ro"
           - --entrypoint=python
           - "{{ litellm__d.litellm_image }}"
           - /upstream.py
-      environment:
-        OWN_TOKEN: "{{ litellm__boot_own_token }}"
       changed_when: true
-      no_log: true
 
     - name: Add servers to the gateway's database
       ansible.builtin.uri:
@@ -44,9 +40,27 @@
         body_format: json
         body: "{{ litellm__boot_server | combine(item) }}"
         status_code: 201
-      loop: [{}, {server_id: boot-twice-1, server_name: boot_twice, alias: one}, {server_id: boot-twice-2, server_name: boot_twice, alias: two}]
+      loop:
+        - {}
+        - {server_id: boot-twice-1, server_name: boot_twice}
+        - {server_id: boot-twice-2, server_name: boot_twice_2}
       changed_when: true
       no_log: true
+
+    - name: Give two servers one name, which the gateway's API refuses to do
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ litellm__d.litellm_postgres_container_name }}"
+          - psql
+          - -U
+          - "{{ litellm__d.litellm_postgres_user }}"
+          - -d
+          - "{{ litellm__d.litellm_postgres_db }}"
+          - -c
+          - UPDATE "LiteLLM_MCPServerTable" SET server_name = 'boot_twice' WHERE server_id = 'boot-twice-2'
+      changed_when: true
 
     - name: Ask the server before it has its credential
       block:
