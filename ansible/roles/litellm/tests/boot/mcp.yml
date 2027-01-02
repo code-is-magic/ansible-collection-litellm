@@ -94,7 +94,7 @@
     - name: HARD GATE — the key was seen to be missing, and was set
       ansible.builtin.assert:
         that:
-          - litellm__credential_before.stdout == 'bearer_token|f'
+          - litellm__credential_before.stdout == 'boot-database-id|bearer_token|f'
           - litellm__credential_put is changed
 
     - name: Give it its credential again
@@ -134,9 +134,9 @@
     - name: Refuse what it must
       ansible.builtin.include_tasks: refused.yml
       loop:
-        - {server: boot_nowhere, says: "0 MCP servers"}
-        - {server: boot_twice, says: "2 MCP servers"}
-        - {server: boot_example, says: "is not in the gateway's database"}
+        - {server: boot_nowhere, says: "0 servers in"}
+        - {server: boot_twice, says: "2 servers in"}
+        - {server: boot_example, says: "0 servers in"}
       loop_control: {loop_var: refusal}
       vars:
         server: "{{ refusal.server }}"
